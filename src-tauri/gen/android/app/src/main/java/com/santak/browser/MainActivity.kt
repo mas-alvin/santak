@@ -8,19 +8,72 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 
-class MainActivity : WryActivity() {
+class MainActivity : TauriActivity() {
     private var shellWebView: WebView? = null
+    private lateinit var rootContainer: FrameLayout
     private lateinit var contentContainer: FrameLayout
     private lateinit var fullscreenContainer: FrameLayout
     private lateinit var webHost: SantakWebViewHost
     private var pendingDeepLink: String? = null
+    private var attachingShellHost = false
 
-    override val handleBackNavigation: Boolean = true
+    override val handleBackNavigation: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        rootContainer = FrameLayout(this)
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            windowInsets
+        }
+        contentContainer = FrameLayout(this).apply {
+            visibility = View.GONE
+        }
+        fullscreenContainer = FrameLayout(this).apply {
+            visibility = View.GONE
+        }
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (::webHost.isInitialized) {
+                        if (webHost.isFullscreenActive()) {
+                            webHost.exitFullscreen()
+                            return
+                        }
+                        if (webHost.isContentVisible()) {
+                            if (webHost.canGoBack()) {
+                                webHost.goBack()
+                            } else {
+                                shellWebView?.evaluateJavascript(
+                                    "window.__santakOnAndroidBack && window.__santakOnAndroidBack();",
+                                    null,
+                                )
+                            }
+                            return
+                        }
+                    }
+                    val currentShell = shellWebView
+                    if (currentShell != null && currentShell.canGoBack()) {
+                        currentShell.goBack()
+                        return
+                    }
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            },
+        )
+
         captureIntentUrl(intent)
     }
 
@@ -39,46 +92,18 @@ class MainActivity : WryActivity() {
         }
     }
 
+    override fun setContentView(view: View?) {
+        val currentShell = shellWebView
+        if (!attachingShellHost && view != null && view === currentShell) {
+            attachShellHostView(currentShell)
+        } else {
+            super.setContentView(view)
+        }
+    }
+
     override fun onWebViewCreate(webView: WebView) {
+        super.onWebViewCreate(webView)
         shellWebView = webView
-
-        val root = FrameLayout(this)
-        val existingParent = webView.parent as? ViewGroup
-        existingParent?.removeView(webView)
-
-        root.addView(
-            webView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
-
-        contentContainer = FrameLayout(this).apply {
-            visibility = View.GONE
-        }
-        val contentParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT,
-        ).apply {
-            topMargin = dpToPx(50f)
-            bottomMargin = dpToPx(48f)
-        }
-        root.addView(contentContainer, contentParams)
-
-        fullscreenContainer = FrameLayout(this).apply {
-            visibility = View.GONE
-        }
-        root.addView(
-            fullscreenContainer,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
-
-        setContentView(root)
-
         webHost = SantakWebViewHost(
             activity = this,
             shellWebView = webView,
@@ -86,6 +111,45 @@ class MainActivity : WryActivity() {
             fullscreenContainer = fullscreenContainer,
         )
         webView.addJavascriptInterface(SantakNativeBridge(), "SantakNativeBridge")
+        attachShellHostView(webView)
+    }
+
+    private fun attachShellHostView(webView: WebView) {
+        if (!::rootContainer.isInitialized) return
+        attachingShellHost = true
+        try {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            (contentContainer.parent as? ViewGroup)?.removeView(contentContainer)
+            (fullscreenContainer.parent as? ViewGroup)?.removeView(fullscreenContainer)
+
+            rootContainer.removeAllViews()
+            rootContainer.addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            val contentParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ).apply {
+                topMargin = dpToPx(50f)
+                bottomMargin = dpToPx(48f)
+            }
+            rootContainer.addView(contentContainer, contentParams)
+            rootContainer.addView(
+                fullscreenContainer,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            super.setContentView(rootContainer)
+            ViewCompat.requestApplyInsets(rootContainer)
+        } finally {
+            attachingShellHost = false
+        }
     }
 
     private fun captureIntentUrl(incoming: Intent?) {

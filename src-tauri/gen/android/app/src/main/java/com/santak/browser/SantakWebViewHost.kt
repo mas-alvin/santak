@@ -34,6 +34,21 @@ class SantakWebViewHost(
         contentContainer.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    fun isContentVisible(): Boolean = contentContainer.visibility == View.VISIBLE
+
+    fun canGoBack(): Boolean = activeWebView()?.canGoBack() == true
+
+    fun isFullscreenActive(): Boolean = customView != null
+
+    fun exitFullscreen() {
+        val cb = customViewCallback
+        fullscreenContainer.removeAllViews()
+        fullscreenContainer.visibility = View.GONE
+        customView = null
+        customViewCallback = null
+        cb?.onCustomViewHidden()
+    }
+
     fun openOrSwitch(configJson: String) {
         val cfg = JSONObject(configJson)
         val tabId = cfg.getString("tab_id")
@@ -91,7 +106,7 @@ class SantakWebViewHost(
         if (cfg?.incognito == true) {
             removed.clearHistory()
             removed.clearCache(true)
-            CookieManager.getInstance().removeAllCookies(null)
+            removed.clearFormData()
         }
         if (activeTabId == tabId) {
             contentContainer.removeAllViews()

@@ -868,6 +868,11 @@
       payload: { type: "start_download", url: req.url, suggested_name: req.file_name || null },
     }).then(() => callBackend("switch_mobile_view", { view: "panel:downloads" }));
   };
+  window.__santakOnAndroidBack = () => {
+    if (!tauriInvoke) return;
+    showSuggestions = false;
+    callBackend("dispatch_ui_action", { payload: { type: "go_home" } });
+  };
 
   async function init() {
     if (tauriInvoke) {

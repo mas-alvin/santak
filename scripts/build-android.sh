@@ -27,9 +27,9 @@ mkdir -p "$WRY_ANDROID_KOTLIN_FILES_OUT_DIR" "$ANDROID_DIR/app/src/main/jniLibs"
 
 cd "$ROOT_DIR"
 if [ "$IS_RELEASE" -eq 1 ]; then
-  cargo ndk -t arm64-v8a -o "$ANDROID_DIR/app/src/main/jniLibs" build -p santak-app --features webview --release
+  cargo ndk -t arm64-v8a -t armeabi-v7a -o "$ANDROID_DIR/app/src/main/jniLibs" build -p santak-app --features webview --release
 else
-  cargo ndk -t arm64-v8a -o "$ANDROID_DIR/app/src/main/jniLibs" build -p santak-app --features webview
+  cargo ndk -t arm64-v8a -t armeabi-v7a -o "$ANDROID_DIR/app/src/main/jniLibs" build -p santak-app --features webview
 fi
 
 GRADLE_BIN="${GRADLE_BIN:-$(find "$HOME/.gradle/wrapper/dists" -name gradle -type f 2>/dev/null | head -n 1 || true)}"
@@ -48,7 +48,7 @@ if [ -n "$GRADLE_BIN" ]; then
     if [ -x "$ZIPALIGN_BIN" ] && [ -f "$UNSIGNED_APK" ]; then
       "$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
       if [ -n "${SANTAK_KEYSTORE:-}" ] && [ -x "$APKSIGNER_BIN" ]; then
-        SIGNED_APK="$ANDROID_DIR/app/build/outputs/apk/release/santak-arm64-release.apk"
+        SIGNED_APK="$ANDROID_DIR/app/build/outputs/apk/release/santak-universal-release.apk"
         SIGN_PASS_ARGS=()
         if [ -n "${SANTAK_KEYSTORE_PASS:-}" ]; then
           export SANTAK_KEY_PASS="${SANTAK_KEY_PASS:-$SANTAK_KEYSTORE_PASS}"
