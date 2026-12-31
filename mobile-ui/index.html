@@ -3,9 +3,67 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>Santak</title>
+    <title>Santak Mobile Browser</title>
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main id="santak-root">Santak Mobile Shell Foundation (Phase 2)</main>
+    <div class="device-stage">
+      <div id="santak-shell" class="mobile-shell">
+        <header class="omnibox-bar">
+          <form id="omnibox-form" class="omnibox-pill">
+            <button id="shield-btn" type="button" class="shield-pill" title="AdBlock & Security">
+              <span id="shield-icon">🛡</span>
+              <span id="shield-count">0</span>
+            </button>
+            <input
+              id="omnibox-input"
+              class="omnibox-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Masukkan URL atau cari..."
+            />
+            <button id="bookmark-btn" type="button" class="icon-btn" title="Bookmark">☆</button>
+            <button id="reload-btn" type="button" class="icon-btn" title="Muat ulang">↻</button>
+          </form>
+          <div class="progress-track">
+            <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </header>
+
+        <div id="suggestions-sheet" class="suggestions-sheet" hidden></div>
+
+        <main id="main-viewport" class="main-viewport"></main>
+
+        <div id="menu-backdrop" class="menu-backdrop" hidden></div>
+
+        <nav class="bottom-toolbar" aria-label="Navigasi Browser">
+          <button id="nav-back" type="button" class="nav-btn" title="Kembali">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+          </button>
+          <button id="nav-forward" type="button" class="nav-btn" title="Maju">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 18l6-6-6-6" />
+            </svg>
+          </button>
+          <button id="nav-home" type="button" class="nav-btn" title="Beranda">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
+            </svg>
+          </button>
+          <button id="nav-tabs" type="button" class="nav-btn" title="Tab">
+            <span id="tab-count-badge" class="tab-count-box">1</span>
+          </button>
+          <button id="nav-menu" type="button" class="nav-btn" title="Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </nav>
+      </div>
+    </div>
+    <script src="app.js"></script>
   </body>
 </html>
