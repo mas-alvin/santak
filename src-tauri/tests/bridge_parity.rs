@@ -1,0 +1,29 @@
+use std::error::Error;
+
+use santak_app_lib::{SharedBrowserState, UiDispatchPayload};
+
+#[test]
+fn tauri_bridge_handles_uc_share_video_and_theme_actions() -> Result<(), Box<dyn Error>> {
+    let state = SharedBrowserState::new_with_mock_data();
+    let initial = state.snapshot()?;
+    assert_eq!(initial.active_screen, "home");
+    assert_eq!(initial.bottom_toolbar.tab_count, 3);
+
+    let after_link = state.open_deep_link("https://uc-share.com/s/c19d075651be4?la=id")?;
+    assert_eq!(after_link.active_screen, "web");
+    assert_eq!(after_link.settings.preferred_language, "id");
+    assert!(after_link.omnibox.is_secure_https);
+
+    let payload: UiDispatchPayload = serde_json::from_str(
+        r#"{"type":"set_theme_mode","mode":"night"}"#,
+    )?;
+    let night_snap = state.dispatch_payload(payload)?;
+    assert_eq!(night_snap.palette.surface_bg, "#181818");
+
+    let login_payload: UiDispatchPayload = serde_json::from_str(
+        r#"{"type":"toggle_mock_google_login"}"#,
+    )?;
+    let logged_out = state.dispatch_payload(login_payload)?;
+    assert!(logged_out.account_session.is_none());
+    Ok(())
+}
