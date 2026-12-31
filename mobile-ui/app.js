@@ -133,6 +133,19 @@
   let showSuggestions = false;
   let simulateErrorPage = false;
   let lastSyncedTabUrl = "";
+  let accountNotice = "";
+  const autoPlayedShareKeys = new Set();
+  let ucShareState = {
+    key: "",
+    url: "",
+    dirFid: null,
+    loading: false,
+    error: null,
+    listing: null,
+    resolvingFid: null,
+    desktopStream: null,
+    notice: null,
+  };
 
   async function syncNativeContentHost() {
     if (!androidBridge || !tauriInvoke) return;
@@ -275,6 +288,136 @@
     }
   }
 
+  function fmtSecs(secs) {
+    const s = Math.max(0, Math.floor(secs || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (h > 0) {
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+    }
+    return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
+
+  async function loadUcShare(url, dirFid = null, force = false) {
+    if (!url || !tauriInvoke) return;
+    const key = `${url}|${dirFid || ""}`;
+    if (
+      !force &&
+      ucShareState.key === key &&
+      (ucShareState.loading || ucShareState.listing || ucShareState.error)
+    ) {
+      return;
+    }
+    ucShareState = {
+      key,
+      url,
+      dirFid,
+      loading: true,
+      error: null,
+      listing: null,
+      resolvingFid: null,
+      desktopStream: null,
+      notice: null,
+    };
+    render();
+    try {
+      const listing = await tauriInvoke("fetch_uc_share_listing", {
+        url,
+        dir_fid: dirFid || null,
+      });
+      if (ucShareState.key !== key) return;
+      ucShareState.loading = false;
+      ucShareState.listing = listing;
+      render();
+
+      const items = listing && Array.isArray(listing.items) ? listing.items : [];
+      const videos = items.filter((it) => it.is_video);
+      const dirs = items.filter((it) => it.is_dir);
+      if (videos.length === 1 && dirs.length === 0 && !autoPlayedShareKeys.has(key)) {
+        autoPlayedShareKeys.add(key);
+        playUcShareVideo(listing, videos[0]);
+      }
+    } catch (err) {
+      if (ucShareState.key !== key) return;
+      ucShareState.loading = false;
+      ucShareState.error = String(err || "Gagal memuat folder UC Share");
+      render();
+    }
+  }
+
+  async function playUcShareVideo(listing, item) {
+    if (!listing || !item || !tauriInvoke) return;
+    ucShareState.resolvingFid = item.fid;
+    ucShareState.notice = null;
+    render();
+    try {
+      const playable = await tauriInvoke("resolve_uc_share_video", {
+        pwd_id: listing.pwd_id,
+        stoken: listing.stoken,
+        fid: item.fid,
+        fid_token: item.share_fid_token,
+        title: item.file_name,
+        total_duration_secs: item.duration_secs || 0,
+      });
+      ucShareState.resolvingFid = null;
+      tauriInvoke("dispatch_ui_action", {
+        payload: {
+          type: "update_video_meta",
+          media_url: playable.stream_url,
+          title: playable.title,
+          position_ms: 0,
+          duration_ms: (playable.preview_duration_secs || playable.total_duration_secs || 0) * 1000,
+          is_playing: true,
+          playback_speed: 1.0,
+        },
+      }).catch(() => {});
+
+      if (androidBridge && typeof androidBridge.playNativeVideo === "function") {
+        androidBridge.playNativeVideo(playable.stream_url, playable.title, playable.stream_url);
+      } else {
+        ucShareState.desktopStream = playable;
+      }
+      render();
+    } catch (err) {
+      ucShareState.resolvingFid = null;
+      ucShareState.notice = `Gagal memutar video: ${String(err || "unknown error")}`;
+      render();
+    }
+  }
+
+  async function downloadUcShareVideo(listing, item) {
+    if (!listing || !item || !tauriInvoke) return;
+    ucShareState.resolvingFid = item.fid;
+    ucShareState.notice = null;
+    render();
+    try {
+      const playable = await tauriInvoke("resolve_uc_share_video", {
+        pwd_id: listing.pwd_id,
+        stoken: listing.stoken,
+        fid: item.fid,
+        fid_token: item.share_fid_token,
+        title: item.file_name,
+        total_duration_secs: item.duration_secs || 0,
+      });
+      ucShareState.resolvingFid = null;
+      const rawName = playable.title || item.file_name || "uc-share-video.mp4";
+      const fileName = rawName.toLowerCase().endsWith(".mp4") ? rawName : `${rawName}.mp4`;
+      await callBackend("dispatch_ui_action", {
+        payload: {
+          type: "start_download",
+          url: playable.stream_url,
+          suggested_name: fileName,
+        },
+      });
+      await callBackend("switch_mobile_view", { view: "panel:downloads" });
+    } catch (err) {
+      ucShareState.resolvingFid = null;
+      ucShareState.notice = `Gagal mengunduh video: ${String(err || "unknown error")}`;
+      render();
+    }
+  }
+
   function fmtMs(ms) {
     const s = Math.floor((ms || 0) / 1000);
     const m = Math.floor(s / 60);
@@ -352,13 +495,20 @@
       .join("");
 
     const cards = snapshot.top_cards
-      .map(
-        (c) => `
+      .map((c) => {
+        if (c.id === "card_google_login") {
+          return `
+        <button class="topcard" data-panel="account">
+          ${c.tag ? `<span class="topcard-tag">${esc(c.tag)}</span>` : ""}
+          <span class="topcard-title">${esc(c.title)}</span>
+        </button>`;
+        }
+        return `
         <button class="topcard" data-open-url="${esc(c.url)}">
           ${c.tag ? `<span class="topcard-tag">${esc(c.tag)}</span>` : ""}
           <span class="topcard-title">${esc(c.title)}</span>
-        </button>`
-      )
+        </button>`;
+      })
       .join("");
 
     return `
@@ -547,38 +697,151 @@
         </section>`;
     }
 
-    if (kind === "account") {
-      const signedIn = Boolean(snapshot.account_session);
+    if (kind === "uc_share") {
+      const shareUrl = snapshot.omnibox.url_text || "";
+      const desiredKey = `${shareUrl}|${ucShareState.url === shareUrl ? ucShareState.dirFid || "" : ""}`;
+      if (shareUrl && tauriInvoke && ucShareState.key !== desiredKey && !ucShareState.loading) {
+        const nextDir = ucShareState.url === shareUrl ? ucShareState.dirFid : null;
+        queueMicrotask(() => loadUcShare(shareUrl, nextDir));
+      }
+
+      const listing = ucShareState.url === shareUrl ? ucShareState.listing : null;
+      const desktopStream = ucShareState.url === shareUrl ? ucShareState.desktopStream : null;
+      const itemsHtml = listing
+        ? (listing.items || [])
+            .map((it, idx) => {
+              const isResolving = ucShareState.resolvingFid === it.fid;
+              if (it.is_dir) {
+                return `
+                  <div class="list-item uc-share-card" data-ucshare-dir="${esc(it.fid)}">
+                    <div style="min-width:0;flex:1">
+                      <div style="font-size:13px;font-weight:700">📁 ${esc(it.file_name)}</div>
+                      <div style="font-size:11px;color:var(--santak-text-muted)">Folder UC Share • Ketuk untuk buka</div>
+                    </div>
+                    <span class="theme-chip">Buka ▸</span>
+                  </div>`;
+              }
+              return `
+                <div class="list-item uc-share-card" style="flex-direction:column;align-items:stretch;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                    <div style="min-width:0;flex:1">
+                      <div style="font-size:13px;font-weight:700;word-break:break-word">${it.is_video ? "🎬 " : "📄 "}${esc(it.file_name)}</div>
+                      <div style="font-size:11px;color:var(--santak-text-muted);margin-top:2px">
+                        ${fmtBytes(it.size)}${it.duration_secs ? ` • ${fmtSecs(it.duration_secs)}` : ""}${it.format_type ? ` • ${esc(it.format_type)}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  ${
+                    it.is_video
+                      ? `<div style="display:flex;gap:8px">
+                          <button class="cta-btn" style="flex:1" data-ucshare-play="${idx}" ${isResolving ? "disabled" : ""}>
+                            ${isResolving ? "Memuat Stream..." : "▶ Putar di Santak"}
+                          </button>
+                          <button class="theme-chip" data-ucshare-dl="${idx}" ${isResolving ? "disabled" : ""}>⬇ Unduh MP4</button>
+                        </div>`
+                      : `<span style="font-size:11px;color:var(--santak-text-muted)">Berkas non-video belum mendukung pemutaran inline</span>`
+                  }
+                </div>`;
+            })
+            .join("")
+        : "";
+
       return `
         <section class="panel-screen">
-          <div class="panel-header"><span class="panel-title">Akun Google & Cloud Drive</span></div>
+          <div class="panel-header">
+            <div style="min-width:0">
+              <div class="panel-title">Pemutar Media Santak</div>
+              <div style="font-size:11px;color:var(--santak-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                ${esc(listing ? listing.current_dir_name : shareUrl || "Tempel tautan uc-share.com/s/...")}
+              </div>
+            </div>
+            <button id="ucshare-refresh-btn" class="theme-chip">↻ Muat Ulang</button>
+          </div>
+
+          ${
+            listing && ucShareState.dirFid
+              ? `<button id="ucshare-root-btn" class="theme-chip" style="align-self:flex-start">← Kembali ke Folder Awal</button>`
+              : ""
+          }
+
+          ${
+            ucShareState.notice
+              ? `<div class="mock-card" style="border-color:var(--santak-error);color:var(--santak-error);font-size:12px">${esc(ucShareState.notice)}</div>`
+              : ""
+          }
+
+          ${
+            desktopStream
+              ? `<div class="video-player-card">
+                  <video controls autoplay playsinline src="${esc(desktopStream.stream_url)}" style="width:100%;max-height:360px;background:#000;display:block"></video>
+                  <div style="padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+                    <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(desktopStream.title)}</div>
+                    <span style="font-size:11px;color:var(--santak-text-muted)">${fmtSecs(desktopStream.preview_duration_secs || desktopStream.total_duration_secs)}</span>
+                  </div>
+                </div>`
+              : ""
+          }
+
+          ${
+            ucShareState.loading
+              ? `<div class="mock-card" style="text-align:center;padding:24px 12px;font-size:13px;color:var(--santak-text-muted)">Mengambil daftar video langsung dari API UC Share...</div>`
+              : ucShareState.error
+                ? `<div class="mock-card" style="display:flex;flex-direction:column;gap:10px">
+                    <div style="font-size:13px;font-weight:700;color:var(--santak-error)">Gagal memuat UC Share secara native</div>
+                    <div style="font-size:12px;color:var(--santak-text-muted);word-break:break-word">${esc(ucShareState.error)}</div>
+                    <button id="ucshare-retry-btn" class="cta-btn">Coba Lagi</button>
+                  </div>`
+                : itemsHtml || `<div class="mock-card" style="text-align:center;color:var(--santak-text-muted)">Tidak ada item video atau folder pada tautan ini.</div>`
+          }
+
+          <div class="mock-card" style="font-size:11px;color:var(--santak-text-muted);line-height:1.45">
+            Video diputar murni di pemutar native Santak tanpa membuka UC Browser atau Play Store. Endpoint <code>video_preview</code> publik UC membatasi durasi pratinjau di sisi server hingga ${listing ? "120 detik" : "2 menit"} tanpa akun UC resmi.
+          </div>
+        </section>`;
+    }
+
+    if (kind === "account") {
+      const profile = snapshot.account_session;
+      const signedIn = Boolean(profile);
+      const emailText = profile && (profile.email || profile.display_name) ? profile.email || profile.display_name : "Akun Google";
+      const avatarChar = esc((emailText || "G").slice(0, 1).toUpperCase());
+      return `
+        <section class="panel-screen">
+          <div class="panel-header"><span class="panel-title">Akun Google & Cloud</span></div>
           <div class="mock-card" style="text-align:center;padding:18px 14px">
-            <img class="brand-logo" src="assets/santak-logo.jpg" alt="Santak" style="width:56px;height:56px;margin-bottom:8px" />
+            ${
+              signedIn
+                ? `<div class="native-account-avatar">${avatarChar}</div>`
+                : `<img class="brand-logo" src="assets/santak-logo.jpg" alt="Santak" style="width:56px;height:56px;margin-bottom:8px" />`
+            }
             <div style="font-size:16px;font-weight:700">
-              ${signedIn ? "✓ Akun Google Terhubung" : "Masuk Akun Google & Cloud"}
+              ${signedIn ? esc(emailText) : "Pilih Akun Google"}
             </div>
             <div style="font-size:12px;color:var(--santak-text-muted);margin:4px 0 14px">
               ${
                 signedIn
-                  ? "Sesi Google aktif di Santak. Anda bisa langsung membuka Google Drive, Akun Google, YouTube, atau memutar tautan video UC Share tanpa login ulang."
-                  : "Login dengan Akun Google sekali di Santak untuk memakai Google Drive, Akun Google, dan YouTube dengan sesi WebView persisten."
+                  ? "✓ Akun Google terpilih & tersimpan di Santak."
+                  : "Pilih akun Google langsung melalui dialog sistem Android tanpa membuka halaman login browser."
               }
             </div>
+            ${
+              accountNotice
+                ? `<div style="font-size:11px;color:var(--santak-error);margin-bottom:10px">${esc(accountNotice)}</div>`
+                : ""
+            }
             <div style="display:flex;flex-direction:column;gap:8px">
               ${
-                signedIn
-                  ? `<button class="cta-btn" data-open-url="https://drive.google.com">Buka Google Drive (Sudah Login)</button>
-                     <button class="google-btn" data-open-url="https://myaccount.google.com">Kelola Akun Google</button>
-                     <button class="cta-btn accent" data-open-url="https://uc-share.com/s/c19d075651be4?la=id">Putar Video UC Share</button>
-                     <button id="logout-google-btn" class="theme-chip">Keluar / Ganti Akun Google</button>`
-                  : `<button class="google-btn" data-open-url="https://accounts.google.com">G  Masuk dengan Akun Google</button>
-                     <button class="cta-btn" data-open-url="https://drive.google.com">Buka Google Drive</button>
-                     <button class="cta-btn accent" data-open-url="https://uc-share.com">Buka Portal UC Share</button>`
+                androidBridge && typeof androidBridge.pickGoogleAccount === "function"
+                  ? `<button id="native-google-picker-btn" class="google-btn">G  ${signedIn ? "Ganti Akun Google (Native)" : "Pilih Akun Google"}</button>`
+                  : `<button class="google-btn" data-open-url="https://accounts.google.com">G  Masuk dengan Akun Google</button>`
               }
+              <button class="cta-btn accent" data-open-url="https://uc-share.com/s/c19d075651be4?la=id">Putar Video UC Share (Native)</button>
+              <button class="cta-btn" data-open-url="https://drive.google.com">Buka Google Drive</button>
+              ${signedIn ? `<button id="logout-google-btn" class="theme-chip">Keluar Akun</button>` : ""}
             </div>
           </div>
           <div class="mock-card" style="font-size:11px;color:var(--santak-text-muted);line-height:1.45">
-            Info: UC Drive pribadi pada aplikasi UC resmi memakai OAuth native yang terikat sertifikat APK <code>com.UCMobile.intl</code> (portal web lamanya <code>idrive.ucweb.com</code> tidak aktif). Tautan video <b>uc-share.com</b> tetap bisa dibuka &amp; diputar langsung di Santak.
+            Catatan teknis: Dialog <b>Pilih akun</b> memakai API native Android (<code>AccountManager</code>) sebagaimana tampilan di UC Browser. OAuth token server UC Drive pribadi (<code>com.UCMobile.intl</code>) dikunci secara kriptografis ke sertifikat APK resmi UC Browser sehingga penyimpanan pribadi UC tidak dapat diakses oleh aplikasi clean-room pihak ketiga, namun pemutaran video tautan <b>uc-share.com</b> berjalan murni di dalam Santak.
           </div>
           <div class="speed-dial-grid" style="grid-template-columns:repeat(4,1fr)">
             <button class="dial-tile" data-open-url="https://uc-share.com/s/c19d075651be4?la=id"><span class="dial-icon" style="background:#2696FF">▶</span><span class="dial-title">UC Share</span></button>
@@ -696,6 +959,7 @@
     viewport.querySelectorAll("[data-open-url]").forEach((el) => {
       el.addEventListener("click", () => {
         simulateErrorPage = false;
+        autoPlayedShareKeys.clear();
         callBackend("submit_omnibox", { input: el.getAttribute("data-open-url") });
       });
     });
@@ -777,14 +1041,66 @@
       const next = order[(order.indexOf(snapshot.settings.webpage_theme) + 1) % order.length];
       callBackend("dispatch_ui_action", { payload: { type: "set_webpage_theme", theme: next } });
     });
+    document.getElementById("native-google-picker-btn")?.addEventListener("click", () => {
+      accountNotice = "";
+      if (androidBridge && typeof androidBridge.pickGoogleAccount === "function") {
+        androidBridge.pickGoogleAccount();
+      }
+    });
     document.getElementById("logout-google-btn")?.addEventListener("click", () => {
+      accountNotice = "";
       if (androidBridge && typeof androidBridge.clearGoogleSession === "function") {
         androidBridge.clearGoogleSession();
       }
       callBackend("dispatch_ui_action", { payload: { type: "set_account_session", profile: null } });
     });
 
-    document.getElementById("nav-back").disabled = !snapshot.bottom_toolbar.can_go_back && !(androidBridge && snapshot.active_screen === "web");
+    document.getElementById("ucshare-refresh-btn")?.addEventListener("click", () => {
+      if (snapshot.omnibox.url_text) {
+        loadUcShare(snapshot.omnibox.url_text, ucShareState.dirFid, true);
+      }
+    });
+    document.getElementById("ucshare-retry-btn")?.addEventListener("click", () => {
+      if (snapshot.omnibox.url_text) {
+        loadUcShare(snapshot.omnibox.url_text, ucShareState.dirFid, true);
+      }
+    });
+    document.getElementById("ucshare-root-btn")?.addEventListener("click", () => {
+      if (snapshot.omnibox.url_text) {
+        loadUcShare(snapshot.omnibox.url_text, null, true);
+      }
+    });
+    viewport.querySelectorAll("[data-ucshare-dir]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const fid = el.getAttribute("data-ucshare-dir");
+        if (snapshot.omnibox.url_text && fid) {
+          loadUcShare(snapshot.omnibox.url_text, fid, true);
+        }
+      });
+    });
+    viewport.querySelectorAll("[data-ucshare-play]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const idx = Number(el.getAttribute("data-ucshare-play"));
+        const listing = ucShareState.listing;
+        if (listing && listing.items && listing.items[idx]) {
+          playUcShareVideo(listing, listing.items[idx]);
+        }
+      });
+    });
+    viewport.querySelectorAll("[data-ucshare-dl]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const idx = Number(el.getAttribute("data-ucshare-dl"));
+        const listing = ucShareState.listing;
+        if (listing && listing.items && listing.items[idx]) {
+          downloadUcShareVideo(listing, listing.items[idx]);
+        }
+      });
+    });
+
+    document.getElementById("nav-back").disabled =
+      !snapshot.bottom_toolbar.can_go_back &&
+      !(androidBridge && snapshot.active_screen === "web") &&
+      !(snapshot.active_screen === "panel" && snapshot.active_panel === "uc_share" && ucShareState.dirFid);
     document.getElementById("nav-forward").disabled = !snapshot.bottom_toolbar.can_go_forward && !(androidBridge && snapshot.active_screen === "web");
     const tabBadge = document.getElementById("tab-count-badge");
     tabBadge.textContent = String(snapshot.bottom_toolbar.tab_count);
@@ -797,6 +1113,7 @@
     if (val.trim()) {
       simulateErrorPage = false;
       lastSyncedTabUrl = "";
+      autoPlayedShareKeys.clear();
       callBackend("submit_omnibox", { input: val });
     }
   });
@@ -825,7 +1142,9 @@
     }
   });
   document.getElementById("reload-btn").addEventListener("click", () => {
-    if (androidBridge && snapshot.active_screen === "web") {
+    if (snapshot.active_screen === "panel" && snapshot.active_panel === "uc_share" && snapshot.omnibox.url_text) {
+      loadUcShare(snapshot.omnibox.url_text, ucShareState.dirFid, true);
+    } else if (androidBridge && snapshot.active_screen === "web") {
       androidBridge.reloadContent();
     } else if (!snapshot.omnibox.is_home && snapshot.omnibox.url_text) {
       callBackend("submit_omnibox", { input: snapshot.omnibox.url_text });
@@ -835,7 +1154,9 @@
     callBackend("switch_mobile_view", { view: "panel:adblock" });
   });
   document.getElementById("nav-back").addEventListener("click", () => {
-    if (androidBridge && snapshot.active_screen === "web") {
+    if (snapshot.active_screen === "panel" && snapshot.active_panel === "uc_share" && ucShareState.dirFid) {
+      loadUcShare(snapshot.omnibox.url_text, null, true);
+    } else if (androidBridge && snapshot.active_screen === "web") {
       androidBridge.goBackContent();
     } else {
       callBackend("dispatch_ui_action", { payload: { type: "go_back" } });
@@ -850,6 +1171,9 @@
   });
   document.getElementById("nav-home").addEventListener("click", () => {
     showSuggestions = false;
+    if (androidBridge && typeof androidBridge.closeNativeVideo === "function") {
+      androidBridge.closeNativeVideo();
+    }
     callBackend("dispatch_ui_action", { payload: { type: "go_home" } });
   });
   document.getElementById("nav-tabs").addEventListener("click", () => {
@@ -865,6 +1189,7 @@
   window.__santakOnIntentUrl = (uri) => {
     if (uri) {
       lastSyncedTabUrl = "";
+      autoPlayedShareKeys.clear();
       callBackend("handle_deep_link", { uri });
     }
   };
@@ -899,19 +1224,18 @@
   };
   window.__santakOnAccountState = (signedIn) => {
     if (!tauriInvoke) return;
-    const currentlySigned = Boolean(snapshot.account_session);
-    if (currentlySigned === Boolean(signedIn)) return;
+    if (!signedIn) return;
+    if (snapshot.account_session && snapshot.account_session.email) return;
+    if (snapshot.account_session) return;
     tauriInvoke("dispatch_ui_action", {
       payload: {
         type: "set_account_session",
-        profile: signedIn
-          ? {
-              provider: "Google",
-              display_name: "Akun Google Terhubung",
-              email: null,
-              cloud_drive_connected: true,
-            }
-          : null,
+        profile: {
+          provider: "Google",
+          display_name: "Akun Google Terhubung",
+          email: null,
+          cloud_drive_connected: true,
+        },
       },
     })
       .then((s) => {
@@ -919,6 +1243,29 @@
         render();
       })
       .catch(() => {});
+  };
+  window.__santakOnNativeAccountPicked = (email) => {
+    if (!tauriInvoke || !email) return;
+    accountNotice = "";
+    callBackend("dispatch_ui_action", {
+      payload: {
+        type: "set_account_session",
+        profile: {
+          provider: "Google",
+          display_name: email,
+          email,
+          cloud_drive_connected: true,
+        },
+      },
+    });
+  };
+  window.__santakOnNativeAccountCancelled = () => {
+    accountNotice = "";
+    render();
+  };
+  window.__santakOnNativeAccountError = (msg) => {
+    accountNotice = String(msg || "Pemilih akun Google tidak tersedia di perangkat ini.");
+    render();
   };
 
   async function init() {

@@ -796,6 +796,24 @@ body {
   cursor: pointer;
 }
 
+.native-account-avatar {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 10px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2696ff, #ff9c38);
+  color: #ffffff;
+  font-size: 24px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.uc-share-card {
+  cursor: pointer;
+}
+
 /* Bottom 48dp Navigation Toolbar */
 .bottom-toolbar {
   height: var(--santak-toolbar-h);
