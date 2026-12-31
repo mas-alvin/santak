@@ -7,3 +7,4 @@ pub mod ipc;
 pub mod storage;
 pub mod theme_loader;
 pub mod ua;
+pub mod uc_share;

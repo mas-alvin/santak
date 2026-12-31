@@ -14,6 +14,7 @@ use santak_core::services::adblock::AdBlockService;
 use santak_core::services::deep_link::parse_deep_link;
 use santak_core::services::downloader::DownloadService;
 use santak_core::services::ua::{accept_language_header, effective_user_agent, user_agent_for};
+use santak_core::services::uc_share::{UcShareListing, UcSharePlayable, UcShareService};
 use santak_core::state::actions::{ActiveView, BrowserAction, PanelKind};
 use santak_core::state::browser::AppState;
 use santak_core::ui::mock_data::seed_mock_state;
@@ -511,13 +512,44 @@ fn parse_panel_kind(raw: &str) -> Option<PanelKind> {
         "adblock" => Some(PanelKind::AdBlock),
         "account" => Some(PanelKind::CloudDriveAccount),
         "settings" => Some(PanelKind::Settings),
+        "uc_share" => Some(PanelKind::UcShare),
         _ => None,
     }
 }
 
+/// Fetches a `uc-share.com/s/<id>` listing natively in Rust for Santak's built-in player.
+pub async fn fetch_uc_share_listing_native(
+    url: String,
+    dir_fid: Option<String>,
+) -> Result<UcShareListing, String> {
+    let svc = UcShareService::new().map_err(|e| e.to_string())?;
+    svc.load_share(&url, dir_fid.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Resolves a direct MP4 stream URL for a file inside a `uc-share.com` folder.
+pub async fn resolve_uc_share_video_native(
+    pwd_id: String,
+    stoken: String,
+    fid: String,
+    fid_token: String,
+    title: String,
+    total_duration_secs: u64,
+) -> Result<UcSharePlayable, String> {
+    let svc = UcShareService::new().map_err(|e| e.to_string())?;
+    svc.resolve_video_stream(&pwd_id, &stoken, &fid, &fid_token, &title, total_duration_secs)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(feature = "webview")]
 mod tauri_commands {
-    use super::{ContentWebViewConfig, SharedBrowserState, UiDispatchPayload};
+    use super::{
+        ContentWebViewConfig, SharedBrowserState, UiDispatchPayload, fetch_uc_share_listing_native,
+        resolve_uc_share_video_native,
+    };
+    use santak_core::services::uc_share::{UcShareListing, UcSharePlayable};
     use santak_core::ui::view_models::MobileShellSnapshot;
     use tauri::State;
 
@@ -561,6 +593,34 @@ mod tauri_commands {
         state: State<'_, SharedBrowserState>,
     ) -> Result<MobileShellSnapshot, String> {
         state.dispatch_payload(payload)
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub async fn fetch_uc_share_listing(
+        url: String,
+        dir_fid: Option<String>,
+    ) -> Result<UcShareListing, String> {
+        fetch_uc_share_listing_native(url, dir_fid).await
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub async fn resolve_uc_share_video(
+        pwd_id: String,
+        stoken: String,
+        fid: String,
+        fid_token: String,
+        title: String,
+        total_duration_secs: u64,
+    ) -> Result<UcSharePlayable, String> {
+        resolve_uc_share_video_native(
+            pwd_id,
+            stoken,
+            fid,
+            fid_token,
+            title,
+            total_duration_secs,
+        )
+        .await
     }
 }
 
@@ -623,6 +683,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tauri_commands::handle_deep_link,
                 tauri_commands::switch_mobile_view,
                 tauri_commands::dispatch_ui_action,
+                tauri_commands::fetch_uc_share_listing,
+                tauri_commands::resolve_uc_share_video,
             ])
             .run(tauri::generate_context!())?;
     }

@@ -14,6 +14,7 @@ use crate::models::speed_dial::{SpeedDialTile, TopCardItem};
 use crate::models::tab::{BrowserTab, NavigationEntry, TabId, VideoPlaybackState};
 use crate::services::deep_link::resolve_omnibox_input;
 use crate::services::storage::{StorageService, load_settings, save_settings};
+use crate::services::uc_share::UcShareService;
 
 use super::actions::{ActiveView, BrowserAction, PanelKind};
 
@@ -42,6 +43,7 @@ impl AppState {
     pub fn new_ephemeral(settings: AppSettings) -> Self {
         let initial_tab = BrowserTab::new_home(false);
         let active_tab_id = initial_tab.id;
+        let account_session = settings.active_account.clone();
         Self {
             tabs: vec![initial_tab],
             active_tab_id,
@@ -54,7 +56,7 @@ impl AppState {
             downloads: Vec::new(),
             speed_dial: default_speed_dial_tiles(),
             top_cards: default_top_cards(),
-            account_session: None,
+            account_session,
             total_blocked_ads: 0,
             storage: None,
             config_path: None,
@@ -87,11 +89,7 @@ impl AppState {
         let mut state = Self::new_ephemeral(settings);
         if !restored_tabs.is_empty() {
             state.active_tab_id = restored_tabs[0].id;
-            state.active_view = if restored_tabs[0].is_home {
-                ActiveView::Home
-            } else {
-                ActiveView::WebViewport
-            };
+            state.active_view = view_for_tab(restored_tabs[0].is_home, &restored_tabs[0].url);
             state.omnibox_draft = if restored_tabs[0].is_home {
                 String::new()
             } else {
@@ -154,12 +152,8 @@ impl AppState {
                 let is_home = tab.is_home;
                 let url = tab.url.clone();
                 self.active_tab_id = tab_id;
+                self.active_view = view_for_tab(is_home, &url);
                 self.omnibox_draft = if is_home { String::new() } else { url };
-                self.active_view = if is_home {
-                    ActiveView::Home
-                } else {
-                    ActiveView::WebViewport
-                };
             }
             BrowserAction::CloseTab { tab_id } => {
                 let pos = self
@@ -180,12 +174,8 @@ impl AppState {
                 } else if self.active_tab_id == tab_id {
                     let next_idx = pos.min(self.tabs.len() - 1);
                     self.active_tab_id = self.tabs[next_idx].id;
-                    let is_home = self.tabs[next_idx].is_home;
-                    self.active_view = if is_home {
-                        ActiveView::Home
-                    } else {
-                        ActiveView::WebViewport
-                    };
+                    self.active_view =
+                        view_for_tab(self.tabs[next_idx].is_home, &self.tabs[next_idx].url);
                 }
                 self.sync_tab_session()?;
             }
@@ -390,7 +380,9 @@ impl AppState {
                 }
             }
             BrowserAction::SetAccountSession(profile) => {
-                self.account_session = profile;
+                self.account_session = profile.clone();
+                self.settings.active_account = profile;
+                self.persist_settings()?;
             }
         }
         Ok(())
@@ -422,11 +414,7 @@ impl AppState {
                 tab.title = entry.title;
                 tab.is_home = tab.url == "ucweb://home";
                 tab.is_secure_https = tab.url.starts_with("https://");
-                let view = if tab.is_home {
-                    ActiveView::Home
-                } else {
-                    ActiveView::WebViewport
-                };
+                let view = view_for_tab(tab.is_home, &tab.url);
                 let draft = if tab.is_home { String::new() } else { entry.url };
                 (draft, view)
             })
@@ -499,7 +487,7 @@ impl AppState {
         };
 
         self.omnibox_draft = url.clone();
-        self.active_view = ActiveView::WebViewport;
+        self.active_view = view_for_tab(false, &url);
 
         if !incognito && url.starts_with("http") {
             self.record_non_incognito_visit(&url, &url)?;
@@ -548,6 +536,16 @@ impl AppState {
             storage.save_tab_session(&self.tabs)?;
         }
         Ok(())
+    }
+}
+
+fn view_for_tab(is_home: bool, url: &str) -> ActiveView {
+    if is_home {
+        ActiveView::Home
+    } else if UcShareService::is_share_media_link(url) {
+        ActiveView::Panel(PanelKind::UcShare)
+    } else {
+        ActiveView::WebViewport
     }
 }
 

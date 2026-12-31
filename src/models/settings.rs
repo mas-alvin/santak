@@ -51,6 +51,8 @@ pub struct AppSettings {
     pub restore_tabs_on_startup: bool,
     pub preferred_language: String,
     pub download_directory: String,
+    #[serde(default)]
+    pub active_account: Option<UserAccountProfile>,
 }
 
 impl Default for AppSettings {
@@ -65,6 +67,7 @@ impl Default for AppSettings {
             restore_tabs_on_startup: true,
             preferred_language: String::from("id"),
             download_directory: String::from("Downloads/Santak"),
+            active_account: None,
         }
     }
 }

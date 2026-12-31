@@ -15,6 +15,7 @@ pub enum PanelKind {
     AdBlock,
     CloudDriveAccount,
     Settings,
+    UcShare,
 }
 
 /// Top-level screen rendered inside the Santak mobile shell.

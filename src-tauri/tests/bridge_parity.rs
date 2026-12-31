@@ -10,9 +10,14 @@ fn tauri_bridge_handles_uc_share_video_and_theme_actions() -> Result<(), Box<dyn
     assert_eq!(initial.bottom_toolbar.tab_count, 3);
 
     let after_link = state.open_deep_link("https://uc-share.com/s/c19d075651be4?la=id")?;
-    assert_eq!(after_link.active_screen, "web");
+    assert_eq!(after_link.active_screen, "panel");
+    assert_eq!(after_link.active_panel.as_deref(), Some("uc_share"));
     assert_eq!(after_link.settings.preferred_language, "id");
     assert!(after_link.omnibox.is_secure_https);
+
+    let after_web = state.submit_url_or_query("https://example.org/")?;
+    assert_eq!(after_web.active_screen, "web");
+    assert!(after_web.active_panel.is_none());
 
     let payload: UiDispatchPayload = serde_json::from_str(
         r#"{"type":"set_theme_mode","mode":"night"}"#,
@@ -37,7 +42,8 @@ fn tauri_bridge_routes_cli_deep_link_and_builds_content_config() -> Result<(), B
 
     assert!(state.apply_cli_arg(Some("https://uc-share.com/s/c19d075651be4?la=id")));
     let snap = state.snapshot()?;
-    assert_eq!(snap.active_screen, "web");
+    assert_eq!(snap.active_screen, "panel");
+    assert_eq!(snap.active_panel.as_deref(), Some("uc_share"));
     assert_eq!(snap.settings.preferred_language, "id");
     assert!(snap.omnibox.url_text.starts_with("https://uc-share.com/s/c19d075651be4"));
 

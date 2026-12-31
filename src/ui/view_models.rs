@@ -196,5 +196,6 @@ const fn panel_name(kind: PanelKind) -> &'static str {
         PanelKind::AdBlock => "adblock",
         PanelKind::CloudDriveAccount => "account",
         PanelKind::Settings => "settings",
+        PanelKind::UcShare => "uc_share",
     }
 }
