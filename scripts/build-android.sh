@@ -49,7 +49,12 @@ if [ -n "$GRADLE_BIN" ]; then
       "$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
       if [ -n "${SANTAK_KEYSTORE:-}" ] && [ -x "$APKSIGNER_BIN" ]; then
         SIGNED_APK="$ANDROID_DIR/app/build/outputs/apk/release/santak-arm64-release.apk"
-        "$APKSIGNER_BIN" sign --ks "$SANTAK_KEYSTORE" --ks-key-alias "${SANTAK_KEY_ALIAS:-santak}" --out "$SIGNED_APK" "$ALIGNED_APK"
+        SIGN_PASS_ARGS=()
+        if [ -n "${SANTAK_KEYSTORE_PASS:-}" ]; then
+          export SANTAK_KEY_PASS="${SANTAK_KEY_PASS:-$SANTAK_KEYSTORE_PASS}"
+          SIGN_PASS_ARGS=(--ks-pass "env:SANTAK_KEYSTORE_PASS" --key-pass "env:SANTAK_KEY_PASS")
+        fi
+        "$APKSIGNER_BIN" sign --ks "$SANTAK_KEYSTORE" --ks-key-alias "${SANTAK_KEY_ALIAS:-santak}" "${SIGN_PASS_ARGS[@]}" --out "$SIGNED_APK" "$ALIGNED_APK"
         echo "Signed release APK ready: $SIGNED_APK"
       else
         echo "Aligned unsigned APK ready: $ALIGNED_APK (set SANTAK_KEYSTORE to auto-sign)"
