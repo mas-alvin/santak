@@ -2,11 +2,44 @@
 
 use std::sync::Mutex;
 
-use santak_core::models::settings::AppSettings;
+use santak_core::models::download::DownloadStatus;
+use santak_core::models::settings::{AppSettings, SearchEngine, UserAccountProfile, UserAgentProfile};
+use santak_core::models::tab::TabId;
+use santak_core::models::theme::{ThemeMode, WebpageTheme};
 use santak_core::services::deep_link::parse_deep_link;
-use santak_core::state::actions::{ActiveView, BrowserAction};
+use santak_core::state::actions::{ActiveView, BrowserAction, PanelKind};
 use santak_core::state::browser::AppState;
+use santak_core::ui::mock_data::seed_mock_state;
 use santak_core::ui::view_models::MobileShellSnapshot;
+use serde::Deserialize;
+
+/// Typed UI interaction payload sent from the mobile shell into [`AppState`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiDispatchPayload {
+    NewTab { incognito: bool },
+    SwitchTab { tab_id: String },
+    CloseTab { tab_id: String },
+    GoBack,
+    GoForward,
+    GoHome,
+    SetOmniboxDraft { text: String },
+    SetThemeMode { mode: ThemeMode },
+    SetWebpageTheme { theme: WebpageTheme },
+    SetAdBlockEnabled { enabled: bool },
+    SetSearchEngine { engine: SearchEngine },
+    SetUserAgentProfile { profile: UserAgentProfile },
+    ToggleDesktopMode,
+    AddBookmark { title: String, url: String },
+    RemoveBookmark { id: i64 },
+    ClearHistory,
+    SetDownloadStatus { id: String, status: DownloadStatus },
+    ToggleVideoPlay,
+    SetVideoSpeed { speed: f32 },
+    SeekVideo { position_ms: u64 },
+    ToggleMockGoogleLogin,
+    OpenPanel { panel: String },
+}
 
 /// Thread-safe application state container shared across Tauri commands.
 pub struct SharedBrowserState {
@@ -15,13 +48,21 @@ pub struct SharedBrowserState {
 
 impl Default for SharedBrowserState {
     fn default() -> Self {
-        Self {
-            inner: Mutex::new(AppState::new_ephemeral(AppSettings::default())),
-        }
+        Self::new_with_mock_data()
     }
 }
 
 impl SharedBrowserState {
+    /// Creates a state instance seeded with Fase 3 mock data for visual layout verification.
+    #[must_use]
+    pub fn new_with_mock_data() -> Self {
+        let mut state = AppState::new_ephemeral(AppSettings::default());
+        seed_mock_state(&mut state);
+        Self {
+            inner: Mutex::new(state),
+        }
+    }
+
     /// Returns a UI snapshot projected from the current [`AppState`].
     pub fn snapshot(&self) -> Result<MobileShellSnapshot, String> {
         let guard = self
@@ -58,14 +99,20 @@ impl SharedBrowserState {
         Ok(MobileShellSnapshot::from_state(&guard))
     }
 
-    /// Switches the active mobile view (`home`, `web`, `tabs`, `menu`).
+    /// Switches the active mobile view (`home`, `web`, `tabs`, `menu`, or `panel:*`).
     pub fn set_view_name(&self, view: &str) -> Result<MobileShellSnapshot, String> {
         let target = match view {
             "home" => ActiveView::Home,
             "web" => ActiveView::WebViewport,
             "tabs" => ActiveView::TabSwitcher,
             "menu" => ActiveView::MenuDrawer,
-            _ => ActiveView::Home,
+            other => {
+                if let Some(panel) = parse_panel_kind(other) {
+                    ActiveView::Panel(panel)
+                } else {
+                    ActiveView::Home
+                }
+            }
         };
         let mut guard = self
             .inner
@@ -76,11 +123,173 @@ impl SharedBrowserState {
             .map_err(|err| err.to_string())?;
         Ok(MobileShellSnapshot::from_state(&guard))
     }
+
+    /// Applies any structured UI action from the mobile frontend into [`AppState`].
+    pub fn dispatch_payload(&self, payload: UiDispatchPayload) -> Result<MobileShellSnapshot, String> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| String::from("browser state lock poisoned"))?;
+
+        match payload {
+            UiDispatchPayload::NewTab { incognito } => {
+                guard
+                    .apply(BrowserAction::NewTab { incognito })
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::SwitchTab { tab_id } => {
+                let id = TabId::parse_str(&tab_id).map_err(|e| e.to_string())?;
+                guard
+                    .apply(BrowserAction::SwitchTab { tab_id: id })
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::CloseTab { tab_id } => {
+                let id = TabId::parse_str(&tab_id).map_err(|e| e.to_string())?;
+                guard
+                    .apply(BrowserAction::CloseTab { tab_id: id })
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::GoBack => {
+                guard.apply(BrowserAction::GoBack).map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::GoForward => {
+                guard
+                    .apply(BrowserAction::GoForward)
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::GoHome => {
+                guard.apply(BrowserAction::GoHome).map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::SetOmniboxDraft { text } => {
+                guard
+                    .apply(BrowserAction::SetOmniboxDraft { text })
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::SetThemeMode { mode } => {
+                guard
+                    .apply(BrowserAction::SetThemeMode(mode))
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::SetWebpageTheme { theme } => {
+                guard
+                    .apply(BrowserAction::SetWebpageTheme(theme))
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::SetAdBlockEnabled { enabled } => {
+                guard
+                    .apply(BrowserAction::SetAdBlockEnabled(enabled))
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::SetSearchEngine { engine } => {
+                guard.settings.search_engine = engine;
+            }
+            UiDispatchPayload::SetUserAgentProfile { profile } => {
+                guard
+                    .apply(BrowserAction::SetUserAgentProfile(profile))
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::ToggleDesktopMode => {
+                guard
+                    .apply(BrowserAction::ToggleDesktopMode)
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::AddBookmark { title, url } => {
+                guard
+                    .apply(BrowserAction::AddBookmark { title, url })
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::RemoveBookmark { id } => {
+                guard
+                    .apply(BrowserAction::RemoveBookmark { id })
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::ClearHistory => {
+                guard
+                    .apply(BrowserAction::ClearHistory)
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::SetDownloadStatus { id, status } => {
+                guard
+                    .apply(BrowserAction::SetDownloadStatus { id, status })
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::ToggleVideoPlay => {
+                update_active_video(&mut guard, |v| v.is_playing = !v.is_playing)?;
+            }
+            UiDispatchPayload::SetVideoSpeed { speed } => {
+                update_active_video(&mut guard, |v| v.playback_speed = speed)?;
+            }
+            UiDispatchPayload::SeekVideo { position_ms } => {
+                update_active_video(&mut guard, |v| v.position_ms = position_ms)?;
+            }
+            UiDispatchPayload::ToggleMockGoogleLogin => {
+                let next = if guard.account_session.is_some() {
+                    None
+                } else {
+                    Some(UserAccountProfile {
+                        provider: String::from("Google (Mock Fase 3)"),
+                        display_name: String::from("Alvin (Santak Demo)"),
+                        email: Some(String::from("demo.user@gmail.com")),
+                        cloud_drive_connected: true,
+                    })
+                };
+                guard
+                    .apply(BrowserAction::SetAccountSession(next))
+                    .map_err(|e| e.to_string())?;
+            }
+            UiDispatchPayload::OpenPanel { panel } => {
+                if let Some(kind) = parse_panel_kind(&panel) {
+                    guard
+                        .apply(BrowserAction::SetView(ActiveView::Panel(kind)))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+
+        Ok(MobileShellSnapshot::from_state(&guard))
+    }
+}
+
+fn update_active_video<F>(guard: &mut AppState, mutate: F) -> Result<(), String>
+where
+    F: FnOnce(&mut santak_core::models::tab::VideoPlaybackState),
+{
+    let current = {
+        let tab = guard.active_tab().map_err(|e| e.to_string())?;
+        tab.video_state.clone()
+    };
+    if let Some(mut video) = current {
+        mutate(&mut video);
+        guard
+            .apply(BrowserAction::UpdateVideoPlayback {
+                media_url: video.media_url,
+                title: video.title,
+                position_ms: video.position_ms,
+                duration_ms: video.duration_ms,
+                is_playing: video.is_playing,
+                playback_speed: video.playback_speed,
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn parse_panel_kind(raw: &str) -> Option<PanelKind> {
+    let key = raw.strip_prefix("panel:").unwrap_or(raw);
+    match key {
+        "bookmarks" => Some(PanelKind::Bookmarks),
+        "history" => Some(PanelKind::History),
+        "downloads" => Some(PanelKind::Downloads),
+        "adblock" => Some(PanelKind::AdBlock),
+        "account" => Some(PanelKind::CloudDriveAccount),
+        "settings" => Some(PanelKind::Settings),
+        _ => None,
+    }
 }
 
 #[cfg(feature = "webview")]
 mod tauri_commands {
-    use super::SharedBrowserState;
+    use super::{SharedBrowserState, UiDispatchPayload};
     use santak_core::ui::view_models::MobileShellSnapshot;
     use tauri::State;
 
@@ -112,6 +321,14 @@ mod tauri_commands {
     ) -> Result<MobileShellSnapshot, String> {
         state.set_view_name(&view)
     }
+
+    #[tauri::command]
+    pub fn dispatch_ui_action(
+        payload: UiDispatchPayload,
+        state: State<'_, SharedBrowserState>,
+    ) -> Result<MobileShellSnapshot, String> {
+        state.dispatch_payload(payload)
+    }
 }
 
 /// Entry point invoked on Android mobile targets via `WryActivity`.
@@ -134,6 +351,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tauri_commands::submit_omnibox,
                 tauri_commands::handle_deep_link,
                 tauri_commands::switch_mobile_view,
+                tauri_commands::dispatch_ui_action,
             ])
             .run(tauri::generate_context!())?;
     }

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::models::bookmark::BookmarkItem;
 use crate::models::download::DownloadTask;
-use crate::models::history::HistoryEntry;
+use crate::models::history::{HistoryEntry, VideoHistoryEntry};
 use crate::models::settings::{AppSettings, UserAccountProfile};
 use crate::models::speed_dial::{SpeedDialTile, TopCardItem};
 use crate::models::tab::VideoPlaybackState;
@@ -12,6 +12,7 @@ use crate::models::theme::{ThemePalette, UiMetrics};
 use crate::services::theme_loader::palette_for;
 use crate::state::actions::{ActiveView, PanelKind};
 use crate::state::browser::AppState;
+use crate::ui::mobile_shell::build_omnibox_suggestions;
 
 /// Omnibox projection rendered inside the top 50dp chrome bar.
 #[derive(Debug, Clone, Serialize)]
@@ -24,6 +25,15 @@ pub struct OmniboxVm {
     pub incognito: bool,
     pub is_bookmarked: bool,
     pub blocked_ads_on_page: u64,
+    pub last_error: Option<String>,
+}
+
+/// Smart suggestion item projected for the `60dp` omnibox dropdown list.
+#[derive(Debug, Clone, Serialize)]
+pub struct OmniboxSuggestionVm {
+    pub kind: String,
+    pub title: String,
+    pub url: String,
 }
 
 /// Tab switcher card projection.
@@ -53,12 +63,14 @@ pub struct MobileShellSnapshot {
     pub palette: ThemePalette,
     pub metrics: UiMetrics,
     pub omnibox: OmniboxVm,
+    pub suggestions: Vec<OmniboxSuggestionVm>,
     pub bottom_toolbar: BottomToolbarVm,
     pub tabs: Vec<TabCardVm>,
     pub speed_dial: Vec<SpeedDialTile>,
     pub top_cards: Vec<TopCardItem>,
     pub bookmarks: Vec<BookmarkItem>,
     pub history: Vec<HistoryEntry>,
+    pub video_history: Vec<VideoHistoryEntry>,
     pub downloads: Vec<DownloadTask>,
     pub video_state: Option<VideoPlaybackState>,
     pub account_session: Option<UserAccountProfile>,
@@ -81,6 +93,7 @@ impl MobileShellSnapshot {
             can_go_forward,
             blocked_ads_on_page,
             video_state,
+            last_error,
             active_url,
         ) = match active_tab {
             Some(tab) => (
@@ -93,9 +106,22 @@ impl MobileShellSnapshot {
                 tab.can_go_forward(),
                 tab.blocked_ads_on_page,
                 tab.video_state.clone(),
+                tab.last_error.clone(),
                 tab.url.clone(),
             ),
-            None => (true, false, 0.0, false, false, false, false, 0, None, String::new()),
+            None => (
+                true,
+                false,
+                0.0,
+                false,
+                false,
+                false,
+                false,
+                0,
+                None,
+                None,
+                String::new(),
+            ),
         };
 
         let is_bookmarked = !active_url.is_empty()
@@ -121,6 +147,9 @@ impl MobileShellSnapshot {
             })
             .collect();
 
+        let suggestions =
+            build_omnibox_suggestions(&state.omnibox_draft, &state.bookmarks, &state.history);
+
         Self {
             active_screen,
             active_panel,
@@ -135,7 +164,9 @@ impl MobileShellSnapshot {
                 incognito,
                 is_bookmarked,
                 blocked_ads_on_page,
+                last_error,
             },
+            suggestions,
             bottom_toolbar: BottomToolbarVm {
                 can_go_back,
                 can_go_forward,
@@ -147,6 +178,7 @@ impl MobileShellSnapshot {
             top_cards: state.top_cards.clone(),
             bookmarks: state.bookmarks.clone(),
             history: state.history.clone(),
+            video_history: state.video_history.clone(),
             downloads: state.downloads.clone(),
             video_state,
             account_session: state.account_session.clone(),

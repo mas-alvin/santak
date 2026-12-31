@@ -1,6 +1,9 @@
-//! Clean-room mobile shell token CSS generator hydrated directly from [`ThemePalette`].
+//! Clean-room mobile shell CSS tokens, omnibox suggestions, and web error page builder.
 
+use crate::models::bookmark::BookmarkItem;
+use crate::models::history::HistoryEntry;
 use crate::models::theme::{ThemePalette, UiMetrics};
+use crate::ui::view_models::OmniboxSuggestionVm;
 
 /// Generates CSS custom properties enforcing pixel/color parity from `SPECIFICATION.md`.
 #[must_use]
@@ -55,4 +58,102 @@ pub fn build_theme_css_vars(palette: &ThemePalette, metrics: &UiMetrics, incogni
         card_r = metrics.card_corner_radius_dp,
         dlg_r = metrics.dialog_corner_radius_dp,
     )
+}
+
+/// Builds Omnibox smart suggestions matching target `60dp` rows from bookmarks and history.
+#[must_use]
+pub fn build_omnibox_suggestions(
+    query: &str,
+    bookmarks: &[BookmarkItem],
+    history: &[HistoryEntry],
+) -> Vec<OmniboxSuggestionVm> {
+    let needle = query.trim().to_ascii_lowercase();
+    let mut results = Vec::new();
+
+    if !needle.is_empty() {
+        for item in bookmarks.iter().filter(|b| !b.is_folder && !b.url.is_empty()) {
+            if item.title.to_ascii_lowercase().contains(&needle)
+                || item.url.to_ascii_lowercase().contains(&needle)
+            {
+                results.push(OmniboxSuggestionVm {
+                    kind: String::from("bookmark"),
+                    title: item.title.clone(),
+                    url: item.url.clone(),
+                });
+            }
+        }
+        for item in history {
+            if (item.title.to_ascii_lowercase().contains(&needle)
+                || item.url.to_ascii_lowercase().contains(&needle))
+                && !results.iter().any(|r| r.url == item.url)
+            {
+                results.push(OmniboxSuggestionVm {
+                    kind: String::from("history"),
+                    title: item.title.clone(),
+                    url: item.url.clone(),
+                });
+            }
+        }
+        if results.len() < 6 {
+            results.push(OmniboxSuggestionVm {
+                kind: String::from("search"),
+                title: format!("Cari \"{}\" di Web", query.trim()),
+                url: query.trim().to_owned(),
+            });
+        }
+    } else {
+        for item in history.iter().take(4) {
+            results.push(OmniboxSuggestionVm {
+                kind: String::from("history"),
+                title: item.title.clone(),
+                url: item.url.clone(),
+            });
+        }
+    }
+
+    results.truncate(6);
+    results
+}
+
+/// Generates a clean-room themed error page inspired by target `assets/web_err_page`.
+#[must_use]
+pub fn build_web_error_html(
+    palette: &ThemePalette,
+    title: &str,
+    failed_url: &str,
+    reason: &str,
+) -> String {
+    let safe_title = escape_html(title);
+    let safe_url = escape_html(failed_url);
+    let safe_reason = escape_html(reason);
+    format!(
+        "<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>{safe_title}</title>\
+         <style>body{{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;\
+         font-family:system-ui,-apple-system,sans-serif;background:{bg};color:{fg};text-align:center;}}\
+         .box{{max-width:320px;padding:0 28px;}}h2{{font-size:18px;margin:14px 0 8px;}}\
+         p{{font-size:13px;color:{muted};line-height:1.45;word-break:break-word;}}\
+         .err{{color:{err};font-weight:600;margin-bottom:8px;}}\
+         .btn{{margin-top:16px;display:inline-block;padding:10px 22px;border-radius:20px;\
+         background:{primary};color:#fff;font-size:14px;font-weight:600;text-decoration:none;}}</style>\
+         </head><body><div class=\"box\">\
+         <div class=\"err\">{safe_title}</div>\
+         <p>{safe_url}</p><p>{safe_reason}</p>\
+         <a class=\"btn\" href=\"{safe_url}\">Muat Ulang</a>\
+         </div></body></html>",
+        bg = palette.surface_bg,
+        fg = palette.text_primary,
+        muted = palette.text_secondary,
+        err = palette.error_accent,
+        primary = palette.brand_primary,
+    )
+}
+
+fn escape_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
