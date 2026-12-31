@@ -2,6 +2,13 @@
   const tauriInvoke =
     window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function"
       ? window.__TAURI__.core.invoke
+      : window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function"
+        ? window.__TAURI_INTERNALS__.invoke
+        : null;
+
+  const androidBridge =
+    typeof window.SantakNativeBridge === "object" && window.SantakNativeBridge !== null
+      ? window.SantakNativeBridge
       : null;
 
   const THEME_PALETTES = {
@@ -70,7 +77,7 @@
     },
   };
 
-  function createFallbackMockState() {
+  function createPreviewState() {
     return {
       active_screen: "home",
       active_panel: null,
@@ -90,20 +97,10 @@
       bottom_toolbar: {
         can_go_back: false,
         can_go_forward: false,
-        tab_count: 3,
+        tab_count: 1,
         incognito_active: false,
       },
-      tabs: [
-        { id: "tab-home", title: "Santak Home", url: "ucweb://home", incognito: false, is_active: true },
-        {
-          id: "tab-ucshare",
-          title: "UC Share Video • c19d075651be4",
-          url: "https://uc-share.com/s/c19d075651be4?la=id",
-          incognito: false,
-          is_active: false,
-        },
-        { id: "tab-incog", title: "Mode Penyamaran", url: "ucweb://home", incognito: true, is_active: false },
-      ],
+      tabs: [{ id: "tab-home", title: "Santak Home", url: "ucweb://home", incognito: false, is_active: true }],
       speed_dial: [
         { id: "google", title: "Google", url: "https://www.google.com", badge_text: null, accent_hex: "#2696FF" },
         { id: "uc_drive", title: "UC Drive", url: "https://idrive.ucweb.com", badge_text: "20GB", accent_hex: "#FF9C38" },
@@ -115,47 +112,11 @@
         { id: "card_clouddrive", title: "UC CloudDrive & Share Video", url: "https://drive.uc-share.com", tag: "CLOUD" },
         { id: "card_google_login", title: "Google Account Sign-In", url: "https://accounts.google.com", tag: "ACCOUNT" },
       ],
-      bookmarks: [
-        { id: 1, title: "UC Share — Video Koleksi", url: "https://uc-share.com/s/c19d075651be4?la=id", is_folder: false },
-        { id: 2, title: "UC Drive (20GB Cloud)", url: "https://idrive.ucweb.com", is_folder: false },
-      ],
-      history: [
-        { id: 1, title: "Video UC Share • c19d075651be4", url: "https://uc-share.com/s/c19d075651be4?la=id", visit_count: 4 },
-        { id: 2, title: "UC CloudDrive Portal", url: "https://drive.uc-share.com", visit_count: 7 },
-      ],
-      downloads: [
-        {
-          id: "dl-mock-1",
-          file_name: "uc_share_c19d075651be4.mp4",
-          total_bytes: 128450560,
-          downloaded_bytes: 84934656,
-          speed_bps: 3480000,
-          status: "downloading",
-        },
-        {
-          id: "dl-mock-2",
-          file_name: "Panduan_CloudDrive_ID.pdf",
-          total_bytes: 4210000,
-          downloaded_bytes: 2105000,
-          speed_bps: 0,
-          status: "paused",
-        },
-        {
-          id: "dl-mock-3",
-          file_name: "clip_720p.mp4",
-          total_bytes: 24800000,
-          downloaded_bytes: 24800000,
-          speed_bps: 0,
-          status: "completed",
-        },
-      ],
+      bookmarks: [],
+      history: [],
+      downloads: [],
       video_state: null,
-      account_session: {
-        provider: "Google (Mock Fase 3)",
-        display_name: "Alvin (Santak Demo)",
-        email: "demo.user@gmail.com",
-        cloud_drive_connected: true,
-      },
+      account_session: null,
       settings: {
         theme_mode: "default",
         webpage_theme: "classic",
@@ -164,25 +125,57 @@
         adblock_enabled: true,
         preferred_language: "id",
       },
-      total_blocked_ads: 142,
+      total_blocked_ads: 0,
     };
   }
 
-  let snapshot = createFallbackMockState();
+  let snapshot = createPreviewState();
   let showSuggestions = false;
   let simulateErrorPage = false;
+  let lastSyncedTabUrl = "";
+
+  async function syncNativeContentHost() {
+    if (!androidBridge || !tauriInvoke) return;
+    if (snapshot.active_screen === "web") {
+      try {
+        const cfg = await tauriInvoke("get_content_config");
+        const syncKey = `${cfg.tab_id}|${cfg.url}|${cfg.user_agent}|${cfg.incognito}`;
+        if (syncKey !== lastSyncedTabUrl) {
+          lastSyncedTabUrl = syncKey;
+          androidBridge.openOrSwitchContent(JSON.stringify(cfg));
+        } else {
+          androidBridge.setContentVisible(true);
+        }
+      } catch (err) {
+        console.error("Failed to sync Android content WebView:", err);
+      }
+    } else {
+      androidBridge.setContentVisible(false);
+    }
+  }
 
   async function callBackend(cmd, args = {}) {
     if (tauriInvoke) {
       snapshot = await tauriInvoke(cmd, args);
+      if (
+        androidBridge &&
+        args &&
+        args.payload &&
+        args.payload.type === "close_tab" &&
+        args.payload.tab_id
+      ) {
+        androidBridge.closeTabContent(args.payload.tab_id);
+        lastSyncedTabUrl = "";
+      }
       render();
+      await syncNativeContentHost();
       return;
     }
-    applyLocalMock(cmd, args);
+    applyStandaloneFallback(cmd, args);
     render();
   }
 
-  function applyLocalMock(cmd, args) {
+  function applyStandaloneFallback(cmd, args) {
     if (cmd === "switch_mobile_view") {
       const v = args.view || "home";
       if (v.startsWith("panel:")) {
@@ -194,161 +187,58 @@
       }
       return;
     }
-
     if (cmd === "submit_omnibox" || cmd === "handle_deep_link") {
       const raw = (args.input || args.uri || "").trim();
-      const targetUrl = raw.includes(".") ? (raw.startsWith("http") ? raw : `https://${raw}`) : `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
+      const targetUrl = raw.includes(".")
+        ? raw.startsWith("http")
+          ? raw
+          : `https://${raw}`
+        : `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
       const active = snapshot.tabs.find((t) => t.is_active) || snapshot.tabs[0];
       active.url = targetUrl;
-      active.title = targetUrl.includes("uc-share.com") ? "UC Share Video • c19d075651be4" : targetUrl;
+      active.title = targetUrl;
       snapshot.omnibox.url_text = targetUrl;
       snapshot.omnibox.is_home = false;
       snapshot.omnibox.is_secure_https = targetUrl.startsWith("https://");
-      snapshot.omnibox.blocked_ads_on_page = snapshot.settings.adblock_enabled ? 6 : 0;
       snapshot.bottom_toolbar.can_go_back = true;
       snapshot.active_screen = "web";
       snapshot.active_panel = null;
-      snapshot.video_state = targetUrl.includes("uc-share.com") || targetUrl.includes("video")
-        ? {
-            media_url: targetUrl,
-            title: "UC Share Video • c19d075651be4",
-            is_playing: false,
-            position_ms: 94000,
-            duration_ms: 342000,
-            playback_speed: 1.0,
-            resolution: "1080p",
-          }
-        : null;
       showSuggestions = false;
       return;
     }
-
     if (cmd === "dispatch_ui_action") {
       const p = args.payload || {};
-      switch (p.type) {
-        case "go_home":
-          snapshot.active_screen = "home";
-          snapshot.active_panel = null;
-          snapshot.omnibox.is_home = true;
-          snapshot.omnibox.url_text = "";
-          break;
-        case "go_back":
-          snapshot.active_screen = "home";
-          snapshot.omnibox.is_home = true;
-          snapshot.omnibox.url_text = "";
-          snapshot.bottom_toolbar.can_go_back = false;
-          snapshot.bottom_toolbar.can_go_forward = true;
-          break;
-        case "go_forward":
-          snapshot.active_screen = "web";
-          snapshot.omnibox.is_home = false;
-          snapshot.bottom_toolbar.can_go_forward = false;
-          snapshot.bottom_toolbar.can_go_back = true;
-          break;
-        case "set_theme_mode":
-          snapshot.settings.theme_mode = p.mode;
-          snapshot.palette = THEME_PALETTES[p.mode] || THEME_PALETTES.default;
-          break;
-        case "set_adblock_enabled":
-          snapshot.settings.adblock_enabled = p.enabled;
-          snapshot.omnibox.blocked_ads_on_page = p.enabled ? 6 : 0;
-          break;
-        case "new_tab": {
-          snapshot.tabs.forEach((t) => (t.is_active = false));
-          const nt = {
-            id: `tab-${Date.now()}`,
-            title: p.incognito ? "Mode Penyamaran" : "Santak Home",
-            url: "ucweb://home",
-            incognito: Boolean(p.incognito),
-            is_active: true,
-          };
-          snapshot.tabs.push(nt);
-          snapshot.bottom_toolbar.tab_count = snapshot.tabs.length;
-          snapshot.bottom_toolbar.incognito_active = nt.incognito;
-          snapshot.omnibox.incognito = nt.incognito;
-          snapshot.active_screen = "home";
-          break;
+      if (p.type === "go_home") {
+        snapshot.active_screen = "home";
+        snapshot.active_panel = null;
+        snapshot.omnibox.is_home = true;
+        snapshot.omnibox.url_text = "";
+      } else if (p.type === "set_theme_mode") {
+        snapshot.settings.theme_mode = p.mode;
+        snapshot.palette = THEME_PALETTES[p.mode] || THEME_PALETTES.default;
+      } else if (p.type === "new_tab") {
+        snapshot.tabs.forEach((t) => (t.is_active = false));
+        snapshot.tabs.push({
+          id: `tab-${Date.now()}`,
+          title: p.incognito ? "Mode Penyamaran" : "Santak Home",
+          url: "ucweb://home",
+          incognito: Boolean(p.incognito),
+          is_active: true,
+        });
+        snapshot.bottom_toolbar.tab_count = snapshot.tabs.length;
+        snapshot.omnibox.incognito = Boolean(p.incognito);
+        snapshot.bottom_toolbar.incognito_active = Boolean(p.incognito);
+        snapshot.active_screen = "home";
+      } else if (p.type === "switch_tab") {
+        snapshot.tabs.forEach((t) => (t.is_active = t.id === p.tab_id));
+        const cur = snapshot.tabs.find((t) => t.is_active);
+        if (cur) {
+          snapshot.omnibox.incognito = cur.incognito;
+          snapshot.bottom_toolbar.incognito_active = cur.incognito;
+          snapshot.omnibox.is_home = cur.url === "ucweb://home";
+          snapshot.omnibox.url_text = snapshot.omnibox.is_home ? "" : cur.url;
+          snapshot.active_screen = snapshot.omnibox.is_home ? "home" : "web";
         }
-        case "switch_tab": {
-          snapshot.tabs.forEach((t) => (t.is_active = t.id === p.tab_id));
-          const cur = snapshot.tabs.find((t) => t.is_active);
-          if (cur) {
-            snapshot.omnibox.incognito = cur.incognito;
-            snapshot.bottom_toolbar.incognito_active = cur.incognito;
-            snapshot.omnibox.url_text = cur.url === "ucweb://home" ? "" : cur.url;
-            snapshot.omnibox.is_home = cur.url === "ucweb://home";
-            snapshot.active_screen = snapshot.omnibox.is_home ? "home" : "web";
-            snapshot.video_state = cur.url.includes("uc-share.com")
-              ? {
-                  media_url: cur.url,
-                  title: cur.title,
-                  is_playing: false,
-                  position_ms: 94000,
-                  duration_ms: 342000,
-                  playback_speed: 1.0,
-                  resolution: "1080p",
-                }
-              : null;
-          }
-          break;
-        }
-        case "close_tab": {
-          snapshot.tabs = snapshot.tabs.filter((t) => t.id !== p.tab_id);
-          if (!snapshot.tabs.length) {
-            snapshot.tabs.push({ id: "tab-0", title: "Santak Home", url: "ucweb://home", incognito: false, is_active: true });
-          }
-          if (!snapshot.tabs.some((t) => t.is_active)) {
-            snapshot.tabs[0].is_active = true;
-          }
-          const act = snapshot.tabs.find((t) => t.is_active);
-          snapshot.bottom_toolbar.tab_count = snapshot.tabs.length;
-          snapshot.omnibox.incognito = Boolean(act && act.incognito);
-          snapshot.bottom_toolbar.incognito_active = snapshot.omnibox.incognito;
-          break;
-        }
-        case "toggle_video_play":
-          if (snapshot.video_state) snapshot.video_state.is_playing = !snapshot.video_state.is_playing;
-          break;
-        case "set_video_speed":
-          if (snapshot.video_state) snapshot.video_state.playback_speed = p.speed;
-          break;
-        case "seek_video":
-          if (snapshot.video_state) snapshot.video_state.position_ms = Number(p.position_ms);
-          break;
-        case "toggle_mock_google_login":
-          snapshot.account_session = snapshot.account_session
-            ? null
-            : {
-                provider: "Google (Mock Fase 3)",
-                display_name: "Alvin (Santak Demo)",
-                email: "demo.user@gmail.com",
-                cloud_drive_connected: true,
-              };
-          break;
-        case "set_download_status": {
-          const dl = snapshot.downloads.find((d) => d.id === p.id);
-          if (dl) dl.status = p.status;
-          break;
-        }
-        case "clear_history":
-          snapshot.history = [];
-          break;
-        case "add_bookmark":
-          snapshot.bookmarks.unshift({ id: Date.now(), title: p.title, url: p.url, is_folder: false });
-          snapshot.omnibox.is_bookmarked = true;
-          break;
-        case "set_user_agent_profile":
-          snapshot.settings.user_agent_profile = p.profile;
-          break;
-        case "set_webpage_theme":
-          snapshot.settings.webpage_theme = p.theme;
-          break;
-        case "open_panel":
-          snapshot.active_screen = "panel";
-          snapshot.active_panel = p.panel;
-          break;
-        default:
-          break;
       }
     }
   }
@@ -410,7 +300,11 @@
     if (document.activeElement !== input) {
       input.value = snapshot.omnibox.url_text || "";
     }
-    document.getElementById("shield-icon").textContent = snapshot.omnibox.incognito ? "🕵" : snapshot.omnibox.is_secure_https ? "🔒" : "🛡";
+    document.getElementById("shield-icon").textContent = snapshot.omnibox.incognito
+      ? "🕵"
+      : snapshot.omnibox.is_secure_https
+        ? "🔒"
+        : "🛡";
     document.getElementById("shield-count").textContent = snapshot.settings.adblock_enabled
       ? String(snapshot.omnibox.blocked_ads_on_page || snapshot.total_blocked_ads)
       : "OFF";
@@ -420,11 +314,8 @@
       : "0%";
 
     const sugEl = document.getElementById("suggestions-sheet");
-    if (showSuggestions && snapshot.history.length) {
-      const q = (input.value || "").toLowerCase();
-      const items = snapshot.history
-        .filter((h) => !q || h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q))
-        .slice(0, 5);
+    if (showSuggestions) {
+      const items = snapshot.suggestions && snapshot.suggestions.length ? snapshot.suggestions : snapshot.history.slice(0, 5);
       sugEl.hidden = items.length === 0;
       sugEl.innerHTML = items
         .map(
@@ -477,7 +368,7 @@
             <img class="brand-logo" src="assets/santak-logo.jpg" alt="Santak Logo" />
             <div>
               <div class="brand-title">Santak</div>
-              <div class="brand-sub">Mobile Rust Browser • UC Parity</div>
+              <div class="brand-sub">Mobile Rust Browser</div>
             </div>
           </div>
           <button id="quick-theme-btn" class="theme-chip">Tema: ${esc(snapshot.settings.theme_mode.toUpperCase())}</button>
@@ -494,7 +385,7 @@
 
         <div class="ucshare-demo-banner">
           <div>
-            <div style="font-size:12px;font-weight:700">Uji Deep-Link & Video UC Share</div>
+            <div style="font-size:12px;font-weight:700">Buka Video UC Share</div>
             <div style="font-size:11px;color:var(--santak-text-muted)">uc-share.com/s/c19d075651be4?la=id</div>
           </div>
           <button class="cta-btn accent" data-open-url="https://uc-share.com/s/c19d075651be4?la=id">Putar Video</button>
@@ -502,7 +393,7 @@
 
         <div class="section-header">
           <span>Akses Cepat & Akun</span>
-          <span style="color:var(--santak-primary);cursor:pointer" data-panel="account">${snapshot.account_session ? "Google Terhubung" : "Masuk Google"}</span>
+          <span style="color:var(--santak-primary);cursor:pointer" data-panel="account">Akun Google & UC Drive</span>
         </div>
         <div class="topcards-row">${cards}</div>
       </section>
@@ -510,6 +401,11 @@
   }
 
   function renderWebScreen() {
+    if (androidBridge) {
+      // On Android, the docked SantakWebViewHost overlays contentContainer right between 50dp and 48dp.
+      return `<section class="web-viewport"></section>`;
+    }
+
     if (simulateErrorPage) {
       return `
         <section class="mock-page-body" style="align-items:center;text-align:center;padding-top:64px">
@@ -527,9 +423,6 @@
           <div class="video-stage">
             <button id="video-play-btn" class="video-play-circle">${v.is_playing ? "❚❚" : "▶"}</button>
             <div style="font-size:14px;font-weight:700">${esc(v.title)}</div>
-            <div style="font-size:11px;color:rgba(255,255,255,0.68)">
-              ${esc(v.resolution)} • ${v.is_playing ? "Sedang Memutar" : "Dijeda"} • Bahasa ID
-            </div>
           </div>
           <div class="video-toolbar">
             <span class="video-time">${fmtMs(v.position_ms)} / ${fmtMs(v.duration_ms)}</span>
@@ -545,17 +438,11 @@
         ${videoBlock}
         <div class="mock-page-body">
           <div class="mock-card">
-            <div style="font-size:13px;font-weight:700;margin-bottom:4px">Preview Halaman WebView (Fase 3 Mock)</div>
+            <div style="font-size:13px;font-weight:700;margin-bottom:4px">Viewport Web</div>
             <div style="font-size:12px;color:var(--santak-text-muted);word-break:break-all">${esc(snapshot.omnibox.url_text)}</div>
             <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
               <button class="theme-chip" data-panel="account">Login Google / UC Drive</button>
               <button id="toggle-err-btn" class="theme-chip">Simulasi Error Page</button>
-            </div>
-          </div>
-          <div class="mock-card">
-            <div style="font-size:12px;font-weight:700">Proteksi AdBlock & Identitas UC</div>
-            <div style="font-size:11px;color:var(--santak-text-muted);margin-top:4px">
-              Iklan diblokir pada tab ini: <b>${snapshot.omnibox.blocked_ads_on_page}</b> • UA: <b>${esc(snapshot.settings.user_agent_profile)}</b>
             </div>
           </div>
         </div>
@@ -629,7 +516,7 @@
             </div>
             ${!isBm ? `<button id="clear-history-btn" class="theme-chip">Hapus Semua</button>` : ""}
           </div>
-          ${rows || `<div class="mock-card" style="text-align:center;color:var(--santak-text-muted)">Belum ada data.</div>`}
+          ${rows || `<div class="mock-card" style="text-align:center;color:var(--santak-text-muted)">Belum ada data tersimpan.</div>`}
         </section>`;
     }
 
@@ -656,30 +543,30 @@
       return `
         <section class="panel-screen">
           <div class="panel-header"><span class="panel-title">Manajer Unduhan</span></div>
-          ${items}
+          ${items || `<div class="mock-card" style="text-align:center;color:var(--santak-text-muted)">Belum ada unduhan.</div>`}
         </section>`;
     }
 
     if (kind === "account") {
-      const acc = snapshot.account_session;
       return `
         <section class="panel-screen">
           <div class="panel-header"><span class="panel-title">Akun Google & UC Drive</span></div>
           <div class="mock-card" style="text-align:center;padding:18px 14px">
             <img class="brand-logo" src="assets/santak-logo.jpg" alt="Santak" style="width:56px;height:56px;margin-bottom:8px" />
-            <div style="font-size:16px;font-weight:700">${acc ? esc(acc.display_name) : "Belum Masuk Akun"}</div>
+            <div style="font-size:16px;font-weight:700">Portal Akun Google & UC Drive</div>
             <div style="font-size:12px;color:var(--santak-text-muted);margin:4px 0 14px">
-              ${acc ? `${esc(acc.email)} • UC Drive 20GB Siap` : "Masuk dengan Akun Google untuk mengakses file & video UC Drive"}
+              Login dengan Akun Google melalui sesi WebView persisten untuk mengakses file & video UC Drive.
             </div>
-            <button id="toggle-google-btn" class="google-btn">
-              ${acc ? "Keluar Akun (Mock)" : "G  Masuk dengan Google"}
-            </button>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <button class="google-btn" data-open-url="https://accounts.google.com">G  Masuk dengan Akun Google</button>
+              <button class="cta-btn" data-open-url="https://idrive.ucweb.com">Buka Portal UC Drive (20GB)</button>
+            </div>
           </div>
           <div class="speed-dial-grid" style="grid-template-columns:repeat(4,1fr)">
-            <button class="dial-tile" data-open-url="https://drive.ucweb.com"><span class="dial-icon" style="background:#2696FF">▶</span><span class="dial-title">Video</span></button>
-            <button class="dial-tile" data-open-url="https://drive.ucweb.com"><span class="dial-icon" style="background:#FF9C38">🖼</span><span class="dial-title">Foto</span></button>
-            <button class="dial-tile" data-open-url="https://drive.ucweb.com"><span class="dial-icon" style="background:#47B3A8">♫</span><span class="dial-title">Musik</span></button>
-            <button class="dial-tile" data-open-url="https://drive.ucweb.com"><span class="dial-icon" style="background:#8968EB">📦</span><span class="dial-title">Berkas</span></button>
+            <button class="dial-tile" data-open-url="https://uc-share.com/s/c19d075651be4?la=id"><span class="dial-icon" style="background:#2696FF">▶</span><span class="dial-title">UC Share</span></button>
+            <button class="dial-tile" data-open-url="https://drive.ucweb.com"><span class="dial-icon" style="background:#FF9C38">☁</span><span class="dial-title">Drive</span></button>
+            <button class="dial-tile" data-open-url="https://m-intldrive.ucweb.com"><span class="dial-icon" style="background:#47B3A8">📁</span><span class="dial-title">File</span></button>
+            <button class="dial-tile" data-open-url="https://accounts.google.com"><span class="dial-icon" style="background:#8968EB">👤</span><span class="dial-title">Google</span></button>
           </div>
         </section>`;
     }
@@ -700,7 +587,6 @@
         </section>`;
     }
 
-    // Settings panel
     return `
       <section class="panel-screen">
         <div class="panel-header"><span class="panel-title">Pengaturan Santak</span></div>
@@ -713,8 +599,8 @@
           <button id="cycle-webtheme-btn" class="theme-chip">Ganti CSS</button>
         </div>
         <div class="list-item">
-          <div><div style="font-size:13px;font-weight:700">Handler uc-share.com & ucweb://</div><div style="font-size:11px;color:var(--santak-text-muted)">Aktifkan AppLink di Fase 4 Android</div></div>
-          <span style="font-size:11px;color:var(--santak-primary);font-weight:700">Siap</span>
+          <div><div style="font-size:13px;font-weight:700">AppLinks uc-share.com & ucweb://</div><div style="font-size:11px;color:var(--santak-text-muted)">Terdaftar pada AndroidManifest.xml</div></div>
+          <span style="font-size:11px;color:var(--santak-primary);font-weight:700">Aktif</span>
         </div>
       </section>`;
   }
@@ -746,7 +632,7 @@
           <button class="menu-theme-pill ${snapshot.settings.theme_mode === "transparent" ? "active" : ""}" data-theme="transparent">Transparent</button>
         </div>
         <div class="menu-bottom-bar">
-          <span style="font-size:12px;font-weight:700">${snapshot.account_session ? esc(snapshot.account_session.display_name) : "Tamu Santak"}</span>
+          <span style="font-size:12px;font-weight:700">${snapshot.account_session ? esc(snapshot.account_session.display_name) : "Santak Mobile"}</span>
           <button id="menu-close-btn" class="icon-btn" title="Tutup Menu">▼</button>
         </div>
       </div>`;
@@ -789,7 +675,6 @@
 
     renderMenuDrawer();
 
-    // Wire dynamic listeners
     viewport.querySelectorAll("[data-open-url]").forEach((el) => {
       el.addEventListener("click", () => {
         simulateErrorPage = false;
@@ -804,6 +689,7 @@
     viewport.querySelectorAll("[data-switch-tab]").forEach((el) => {
       el.addEventListener("click", (e) => {
         if (e.target.closest("[data-close-tab]")) return;
+        lastSyncedTabUrl = "";
         callBackend("dispatch_ui_action", { payload: { type: "switch_tab", tab_id: el.getAttribute("data-switch-tab") } });
       });
     });
@@ -849,9 +735,6 @@
     document.getElementById("video-seek")?.addEventListener("input", (e) => {
       callBackend("dispatch_ui_action", { payload: { type: "seek_video", position_ms: Number(e.target.value) } });
     });
-    document.getElementById("toggle-google-btn")?.addEventListener("click", () => {
-      callBackend("dispatch_ui_action", { payload: { type: "toggle_mock_google_login" } });
-    });
     document.getElementById("toggle-adblock-btn")?.addEventListener("click", () => {
       callBackend("dispatch_ui_action", { payload: { type: "set_adblock_enabled", enabled: !snapshot.settings.adblock_enabled } });
     });
@@ -877,20 +760,19 @@
       callBackend("dispatch_ui_action", { payload: { type: "set_webpage_theme", theme: next } });
     });
 
-    // Bottom toolbar state
-    document.getElementById("nav-back").disabled = !snapshot.bottom_toolbar.can_go_back;
-    document.getElementById("nav-forward").disabled = !snapshot.bottom_toolbar.can_go_forward;
+    document.getElementById("nav-back").disabled = !snapshot.bottom_toolbar.can_go_back && !(androidBridge && snapshot.active_screen === "web");
+    document.getElementById("nav-forward").disabled = !snapshot.bottom_toolbar.can_go_forward && !(androidBridge && snapshot.active_screen === "web");
     const tabBadge = document.getElementById("tab-count-badge");
     tabBadge.textContent = String(snapshot.bottom_toolbar.tab_count);
     tabBadge.classList.toggle("incognito", snapshot.bottom_toolbar.incognito_active);
   }
 
-  // Static top & bottom listeners
   document.getElementById("omnibox-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const val = document.getElementById("omnibox-input").value;
     if (val.trim()) {
       simulateErrorPage = false;
+      lastSyncedTabUrl = "";
       callBackend("submit_omnibox", { input: val });
     }
   });
@@ -898,9 +780,18 @@
     showSuggestions = true;
     renderOmnibox();
   });
-  document.getElementById("omnibox-input").addEventListener("input", () => {
+  document.getElementById("omnibox-input").addEventListener("input", (e) => {
     showSuggestions = true;
-    renderOmnibox();
+    if (tauriInvoke) {
+      tauriInvoke("dispatch_ui_action", { payload: { type: "set_omnibox_draft", text: e.target.value } })
+        .then((s) => {
+          snapshot = s;
+          renderOmnibox();
+        })
+        .catch(() => renderOmnibox());
+    } else {
+      renderOmnibox();
+    }
   });
   document.getElementById("bookmark-btn").addEventListener("click", () => {
     if (!snapshot.omnibox.is_home && snapshot.omnibox.url_text) {
@@ -910,7 +801,9 @@
     }
   });
   document.getElementById("reload-btn").addEventListener("click", () => {
-    if (!snapshot.omnibox.is_home && snapshot.omnibox.url_text) {
+    if (androidBridge && snapshot.active_screen === "web") {
+      androidBridge.reloadContent();
+    } else if (!snapshot.omnibox.is_home && snapshot.omnibox.url_text) {
       callBackend("submit_omnibox", { input: snapshot.omnibox.url_text });
     }
   });
@@ -918,10 +811,18 @@
     callBackend("switch_mobile_view", { view: "panel:adblock" });
   });
   document.getElementById("nav-back").addEventListener("click", () => {
-    callBackend("dispatch_ui_action", { payload: { type: "go_back" } });
+    if (androidBridge && snapshot.active_screen === "web") {
+      androidBridge.goBackContent();
+    } else {
+      callBackend("dispatch_ui_action", { payload: { type: "go_back" } });
+    }
   });
   document.getElementById("nav-forward").addEventListener("click", () => {
-    callBackend("dispatch_ui_action", { payload: { type: "go_forward" } });
+    if (androidBridge && snapshot.active_screen === "web") {
+      androidBridge.goForwardContent();
+    } else {
+      callBackend("dispatch_ui_action", { payload: { type: "go_forward" } });
+    }
   });
   document.getElementById("nav-home").addEventListener("click", () => {
     showSuggestions = false;
@@ -936,9 +837,64 @@
     callBackend("switch_mobile_view", { view: snapshot.active_screen === "menu" ? "home" : "menu" });
   });
 
-  if (tauriInvoke) {
-    callBackend("get_shell_snapshot");
-  } else {
-    render();
+  // Live hooks invoked by Android MainActivity / SantakWebViewHost
+  window.__santakOnIntentUrl = (uri) => {
+    if (uri) {
+      lastSyncedTabUrl = "";
+      callBackend("handle_deep_link", { uri });
+    }
+  };
+  window.__santakOnPageState = (meta) => {
+    if (!tauriInvoke || !meta) return;
+    tauriInvoke("dispatch_ui_action", { payload: { type: "update_page_state", ...meta } })
+      .then((s) => {
+        snapshot = s;
+        renderOmnibox();
+      })
+      .catch(() => {});
+  };
+  window.__santakOnAdBlocked = () => {
+    if (!tauriInvoke) return;
+    tauriInvoke("dispatch_ui_action", { payload: { type: "record_ad_blocked" } })
+      .then((s) => {
+        snapshot = s;
+        renderOmnibox();
+      })
+      .catch(() => {});
+  };
+  window.__santakOnDownloadRequest = (req) => {
+    if (!tauriInvoke || !req || !req.url) return;
+    callBackend("dispatch_ui_action", {
+      payload: { type: "start_download", url: req.url, suggested_name: req.file_name || null },
+    }).then(() => callBackend("switch_mobile_view", { view: "panel:downloads" }));
+  };
+
+  async function init() {
+    if (tauriInvoke) {
+      if (
+        window.__TAURI__ &&
+        window.__TAURI__.event &&
+        typeof window.__TAURI__.event.listen === "function"
+      ) {
+        await window.__TAURI__.event.listen("santak-deep-link", (ev) => {
+          if (ev && ev.payload) {
+            snapshot = ev.payload;
+            lastSyncedTabUrl = "";
+            render();
+          }
+        });
+      }
+      await callBackend("get_shell_snapshot");
+      if (androidBridge) {
+        const pending = androidBridge.consumePendingDeepLink();
+        if (pending) {
+          await callBackend("handle_deep_link", { uri: pending });
+        }
+      }
+    } else {
+      render();
+    }
   }
+
+  init();
 })();

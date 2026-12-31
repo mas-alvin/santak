@@ -216,6 +216,17 @@ impl SharedBrowserState {
         Ok(MobileShellSnapshot::from_state(&guard))
     }
 
+    /// Routes a startup CLI argument (for example from `santak.desktop`) if it is a valid link.
+    pub fn apply_cli_arg(&self, raw_arg: Option<&str>) -> bool {
+        let Some(trimmed) = raw_arg
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.starts_with('-'))
+        else {
+            return false;
+        };
+        self.open_deep_link(trimmed).is_ok()
+    }
+
     /// Switches the active mobile view (`home`, `web`, `tabs`, `menu`, or `panel:*`).
     pub fn set_view_name(&self, view: &str) -> Result<MobileShellSnapshot, String> {
         let target = match view {
@@ -576,7 +587,33 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_else(|_| std::env::temp_dir().join("santak-data"));
                 let shared = SharedBrowserState::open_persistent(data_dir)
                     .unwrap_or_else(|_| SharedBrowserState::new_ephemeral());
+                let cli_arg = std::env::args().nth(1);
+                let _ = shared.apply_cli_arg(cli_arg.as_deref());
                 app.manage(shared);
+
+                #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+                {
+                    use tauri::Emitter;
+                    let app_handle = app.handle().clone();
+                    let sock_path = santak_core::services::ipc::default_ipc_socket_path();
+                    tauri::async_runtime::spawn(async move {
+                        let cb_handle = app_handle.clone();
+                        let _ = santak_core::services::ipc::run_ipc_listener(
+                            &sock_path,
+                            move |incoming_url| {
+                                let state = cb_handle.state::<SharedBrowserState>();
+                                if let Ok(snapshot) = state.open_deep_link(&incoming_url) {
+                                    let _ = cb_handle.emit("santak-deep-link", snapshot);
+                                    if let Some(win) = cb_handle.get_webview_window("main") {
+                                        let _ = win.set_focus();
+                                    }
+                                }
+                            },
+                        )
+                        .await;
+                    });
+                }
+
                 Ok(())
             })
             .invoke_handler(tauri::generate_handler![

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Santak
+Comment=Fast Mobile-First Multi-Platform Rust Browser
+Exec=santak-app %u
+Icon=santak
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/ucweb;x-scheme-handler/ucdownload;x-scheme-handler/uclink;
+StartupNotify=true
