@@ -173,7 +173,7 @@ impl SharedBrowserState {
                 .lock()
                 .map_err(|_| String::from("adblock lock poisoned"))?;
             (
-                ab.build_page_init_script(settings.webpage_theme),
+                ab.build_page_init_script_for_url(&url, settings.webpage_theme),
                 ab.blocked_host_hints(),
             )
         };

@@ -29,12 +29,13 @@ pub fn user_agent_for(profile: UserAgentProfile, lang: &str) -> String {
 /// Resolves the effective `User-Agent` for a target URL.
 ///
 /// Strict OAuth portals such as `accounts.google.com` may reject custom browser
-/// tokens in embedded WebViews, so Google Auth routes transparently fall back
-/// to [`UserAgentProfile::StandardWeb`].
+/// tokens in embedded WebViews, and `uc-share.com` disables its in-browser HTML5
+/// video player (`Or` -> `Nr`) when `UCMobile`/`UCBrowser` is present without the
+/// proprietary native Flutter runtime. Both transparently use [`UserAgentProfile::StandardWeb`].
 #[must_use]
 pub fn effective_user_agent(profile: UserAgentProfile, url: &Url, lang: &str) -> String {
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    if is_oauth_strict_host(&host) {
+    if is_oauth_strict_host(&host) || is_h5_player_standard_host(&host) {
         user_agent_for(UserAgentProfile::StandardWeb, lang)
     } else {
         user_agent_for(profile, lang)
@@ -58,4 +59,20 @@ fn is_oauth_strict_host(host: &str) -> bool {
     host == "accounts.google.com"
         || host.ends_with(".accounts.google.com")
         || host == "accounts.youtube.com"
+}
+
+fn is_h5_player_standard_host(host: &str) -> bool {
+    matches!(
+        host,
+        "uc-share.com"
+            | "drive.uc-share.com"
+            | "ucshare.app"
+            | "ucshare.co.in"
+            | "ucshare.in"
+            | "ucshare.io"
+            | "ucshare.mobi"
+            | "ucshare.org"
+            | "ucshare.org.in"
+    ) || host.ends_with(".uc-share.com")
+        || host.ends_with(".ucshare.app")
 }

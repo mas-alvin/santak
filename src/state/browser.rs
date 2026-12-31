@@ -458,7 +458,7 @@ impl AppState {
                 self.active_view = ActiveView::Panel(PanelKind::Downloads);
             }
             DeepLinkAction::OpenCloudDrive => {
-                self.navigate_active_tab(String::from("https://idrive.ucweb.com"))?;
+                self.navigate_active_tab(String::from("https://uc-share.com"))?;
             }
             DeepLinkAction::OpenVideoPlayer { url } => {
                 self.navigate_active_tab(url.clone())?;
@@ -561,10 +561,10 @@ fn default_speed_dial_tiles() -> Vec<SpeedDialTile> {
             accent_hex: String::from("#2696FF"),
         },
         SpeedDialTile {
-            id: String::from("uc_drive"),
-            title: String::from("UC Drive"),
-            url: String::from("https://idrive.ucweb.com"),
-            badge_text: Some(String::from("20GB")),
+            id: String::from("google_drive"),
+            title: String::from("Google Drive"),
+            url: String::from("https://drive.google.com"),
+            badge_text: Some(String::from("CLOUD")),
             accent_hex: String::from("#FF9C38"),
         },
         SpeedDialTile {
@@ -595,9 +595,9 @@ fn default_top_cards() -> Vec<TopCardItem> {
     vec![
         TopCardItem {
             id: String::from("card_clouddrive"),
-            title: String::from("UC CloudDrive & Share Video"),
-            url: String::from("https://drive.uc-share.com"),
-            tag: Some(String::from("CLOUD")),
+            title: String::from("UC Share Video & Cloud"),
+            url: String::from("https://uc-share.com/s/c19d075651be4?la=id"),
+            tag: Some(String::from("VIDEO")),
         },
         TopCardItem {
             id: String::from("card_google_login"),

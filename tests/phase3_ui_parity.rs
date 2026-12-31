@@ -78,8 +78,13 @@ fn uc_share_deep_link_and_oauth_ua_switching_work() -> Result<(), Box<dyn Error>
 
     let uc_url = Url::parse("https://uc-share.com/s/c19d075651be4?la=id")?;
     let uc_ua = effective_user_agent(UserAgentProfile::UcMobile, &uc_url, "id");
-    assert!(uc_ua.contains("UCMobile/15.4.2.1418"));
+    assert!(!uc_ua.contains("UCMobile"));
+    assert!(uc_ua.contains("Mobile Safari/537.36"));
     assert_eq!(accept_language_header("id"), "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
+
+    let general_url = Url::parse("https://example.org/")?;
+    let general_ua = effective_user_agent(UserAgentProfile::UcMobile, &general_url, "id");
+    assert!(general_ua.contains("UCMobile/15.4.2.1418"));
 
     let google_url = Url::parse("https://accounts.google.com/o/oauth2/auth")?;
     let google_ua = effective_user_agent(UserAgentProfile::UcMobile, &google_url, "id");

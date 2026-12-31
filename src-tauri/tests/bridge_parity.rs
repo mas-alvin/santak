@@ -42,10 +42,15 @@ fn tauri_bridge_routes_cli_deep_link_and_builds_content_config() -> Result<(), B
     assert!(snap.omnibox.url_text.starts_with("https://uc-share.com/s/c19d075651be4"));
 
     let cfg = state.active_content_config()?;
-    assert!(cfg.user_agent.contains("UCMobile/15.4.2.1418"));
+    assert!(!cfg.user_agent.contains("UCMobile"));
+    assert!(cfg.user_agent.contains("Mobile Safari/537.36"));
+    assert!(cfg.init_script.contains("__open_app_preview_once__"));
     assert!(cfg.accept_language.starts_with("id"));
-    assert!(!cfg.init_script.is_empty());
     assert!(!cfg.blocked_host_hints.is_empty());
+
+    let _ = state.submit_url_or_query("https://example.org/")?;
+    let normal_cfg = state.active_content_config()?;
+    assert!(normal_cfg.user_agent.contains("UCMobile/15.4.2.1418"));
 
     let desktop_payload: UiDispatchPayload = serde_json::from_str(r#"{"type":"toggle_desktop_mode"}"#)?;
     let _ = state.dispatch_payload(desktop_payload)?;

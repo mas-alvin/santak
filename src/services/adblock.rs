@@ -112,6 +112,31 @@ impl AdBlockService {
         out
     }
 
+    /// Builds URL-aware initialization script, including clean-room `uc-share.com`
+    /// in-page HTML5 video playback compatibility without Play Store redirects.
+    #[must_use]
+    pub fn build_page_init_script_for_url(
+        &self,
+        raw_url: &str,
+        webpage_theme: WebpageTheme,
+    ) -> String {
+        let mut out = self.build_page_init_script(webpage_theme);
+        if let Ok(parsed) = url::Url::parse(raw_url)
+            && let Some(host) = parsed.host_str().map(str::to_ascii_lowercase)
+            && (host == "uc-share.com"
+                || host.ends_with(".uc-share.com")
+                || host == "ucshare.app"
+                || host.ends_with(".ucshare.app")
+                || host.starts_with("ucshare."))
+        {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(UC_SHARE_COMPAT_JS);
+        }
+        out
+    }
+
     /// Parses EasyList / UC `<<<<<cssList>>>>>` rule bundles into network and cosmetic rules.
     #[must_use]
     pub fn parse_uc_rule_bundle(raw: &str) -> (Vec<String>, Vec<String>) {
@@ -161,3 +186,61 @@ fn inject_stylesheet_js(style_id: &str, css: &str) -> String {
          }})();"
     )
 }
+
+const UC_SHARE_COMPAT_JS: &str = r#"(function(){
+  try{
+    var host=(location.hostname||'').toLowerCase();
+    if(!/(?:^|\.)uc-share\.com$|(?:^|\.)ucshare\./i.test(host))return;
+    var m=location.pathname.match(/\/s\/([a-zA-Z0-9]+)/);
+    var pid=(window.__INITIAL_PROPS__&&window.__INITIAL_PROPS__.urlShareInfo&&window.__INITIAL_PROPS__.urlShareInfo.pwd_id)||(m&&m[1])||'';
+    if(pid){try{localStorage.setItem('__open_app_preview_once__'+pid,'1');}catch(_){}}
+    try{localStorage.setItem('__open_app_preview_once__undefined','1');}catch(_){}
+    if(window.__santakUcSharePatched)return;
+    window.__santakUcSharePatched=true;
+    var isBlockedStoreUrl=function(u){
+      return typeof u==='string'&&/^(?:uclink|ucweb|ucdownload|market|intent):|play\.google\.com\/store\/apps|app\.adjust\.com/i.test(u);
+    };
+    var origOpen=window.open;
+    window.open=function(u){
+      if(isBlockedStoreUrl(u))return null;
+      return origOpen?origOpen.apply(window,arguments):null;
+    };
+    document.addEventListener('click',function(ev){
+      var t=ev.target;
+      if(!t||!t.closest)return;
+      var a=t.closest('a[href]');
+      if(a&&isBlockedStoreUrl(a.getAttribute('href')||'')){
+        ev.preventDefault();ev.stopPropagation();return;
+      }
+      if(t.closest('.detail-header-bar,.bw-top_open_browser,.btn-item-view')){
+        ev.preventDefault();ev.stopPropagation();
+      }
+    },true);
+    var ensureInlineVideo=function(){
+      if(pid){try{localStorage.setItem('__open_app_preview_once__'+pid,'1');}catch(_){}}
+      var vids=document.querySelectorAll('video');
+      for(var i=0;i<vids.length;i++){
+        vids[i].playsInline=true;
+        vids[i].setAttribute('playsinline','');
+        vids[i].setAttribute('webkit-playsinline','');
+      }
+      var btn=document.querySelector('.videoViewer--IYuvk .previewBtn--Fi2lW');
+      if(btn&&!btn.dataset.santakAutoClicked){
+        var v=document.querySelector('.videoViewer--IYuvk video');
+        if(v&&(v.currentSrc||v.src||v.querySelector('source[src]'))){
+          btn.dataset.santakAutoClicked='1';
+          btn.click();
+        }
+      }
+    };
+    if(document.readyState==='loading'){
+      document.addEventListener('DOMContentLoaded',ensureInlineVideo,{once:true});
+    }else{
+      ensureInlineVideo();
+    }
+    var obs=new MutationObserver(ensureInlineVideo);
+    if(document.documentElement){
+      obs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});
+    }
+  }catch(_){}
+})();"#;
