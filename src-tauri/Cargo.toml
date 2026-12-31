@@ -12,7 +12,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 default = []
-webview = ["dep:tauri", "dep:tauri-build"]
+webview = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
+custom-protocol = ["tauri?/custom-protocol"]
 
 [dependencies]
 santak-core = { path = ".." }
