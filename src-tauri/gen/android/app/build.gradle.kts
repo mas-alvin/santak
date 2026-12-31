@@ -13,7 +13,7 @@ android {
         applicationId = "com.santak.browser"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
+        versionCode = 5
         versionName = "0.1.0"
 
         ndk {

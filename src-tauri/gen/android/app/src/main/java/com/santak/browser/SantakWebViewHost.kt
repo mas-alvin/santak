@@ -199,7 +199,10 @@ class SantakWebViewHost(
                 val lower = rawUrl.lowercase(Locale.ROOT)
                 val host = request.url.host?.lowercase(Locale.ROOT) ?: ""
 
-                if (lower.startsWith("ucweb://") || lower.startsWith("ucdownload://")) {
+                if (lower.startsWith("ucweb://")
+                    || lower.startsWith("ucdownload://")
+                    || (isUcShareHost(host) && (request.url.path?.contains("/s/") == true))
+                ) {
                     val quoted = JSONObject.quote(rawUrl)
                     notifyShell("window.__santakOnIntentUrl && window.__santakOnIntentUrl($quoted);")
                     return true
