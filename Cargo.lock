@@ -2684,6 +2684,7 @@ dependencies = [
  "tauri-build",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

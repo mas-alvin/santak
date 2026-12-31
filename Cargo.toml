@@ -17,7 +17,7 @@ authors.workspace = true
 description = "Clean-room multi-platform browser core, state engine, deep-link router, and mobile-first UI blueprint for Santak"
 
 [dependencies]
-adblock = "0.14"
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

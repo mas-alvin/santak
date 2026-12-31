@@ -5,7 +5,9 @@ use std::sync::atomic::AtomicBool;
 
 use santak_core::models::download::DownloadStatus;
 use santak_core::models::theme::{ThemeMode, WebpageTheme};
+use santak_core::services::adblock::AdBlockService;
 use santak_core::services::downloader::{DownloadService, sanitize_filename};
+use santak_core::services::ipc::{run_ipc_listener, try_forward_deep_link};
 use santak_core::state::actions::BrowserAction;
 use santak_core::state::browser::AppState;
 use tokio::io::AsyncWriteExt;
@@ -107,3 +109,59 @@ async fn async_downloader_streams_file_and_reports_progress() -> Result<(), Box<
     let _ = fs::remove_dir_all(&dl_dir);
     Ok(())
 }
+
+#[test]
+fn bundled_adblock_and_webpage_theme_scripts_work() {
+    let blocker = AdBlockService::with_default_rules(true);
+    assert!(blocker.should_block_url(
+        "https://doubleclick.net/pixel.js",
+        "https://uc-share.com/",
+        "script",
+    ));
+    assert!(!blocker.blocked_host_hints().is_empty());
+
+    let script = blocker.build_page_init_script(WebpageTheme::NightMode);
+    assert!(script.contains("santak-adblock-cosmetic"));
+    assert!(script.contains("santak-webpage-theme"));
+    assert!(script.contains("#14181e"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn single_instance_ipc_routes_uc_share_link() -> Result<(), Box<dyn Error>> {
+    let sock_path = std::env::temp_dir().join(format!("santak-ipc-{}.sock", Uuid::new_v4()));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    let sock_clone = sock_path.clone();
+    let listener_task = tokio::spawn(async move {
+        let _ = run_ipc_listener(&sock_clone, move |url| {
+            let _ = tx.send(url);
+        })
+        .await;
+    });
+
+    // Wait briefly for socket creation
+    for _ in 0..20 {
+        if sock_path.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+
+    let forwarded = try_forward_deep_link(
+        &sock_path,
+        "https://uc-share.com/s/c19d075651be4?la=id",
+    )
+    .await?;
+    assert!(forwarded);
+
+    let received = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await?
+        .ok_or("no IPC message received")?;
+    assert_eq!(received, "https://uc-share.com/s/c19d075651be4?la=id");
+
+    listener_task.abort();
+    let _ = fs::remove_file(&sock_path);
+    Ok(())
+}
+

@@ -1,13 +1,19 @@
-//! AdBlock network filtering and cosmetic CSS selector engine.
+//! AdBlock network filtering, EasyList loader, and clean-room webpage script injection.
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 
+use crate::models::theme::WebpageTheme;
+use crate::services::theme_loader::webpage_theme_css;
+
+const BUNDLED_CLEAN_RULES: &str = include_str!("../../assets/rules/santak-easylist.txt");
+
 /// Clean-room AdBlock engine wrapping `adblock` plus CSS selector hiding rules.
 pub struct AdBlockService {
     engine: Engine,
     cosmetic_selectors: Vec<String>,
+    network_rules: Vec<String>,
     enabled: bool,
 }
 
@@ -21,26 +27,16 @@ impl AdBlockService {
         Self {
             engine,
             cosmetic_selectors,
+            network_rules: network_rules.to_vec(),
             enabled,
         }
     }
 
-    /// Initializes the engine with sensible default clean-room privacy/ad rules.
+    /// Initializes the engine using Santak's clean-room bundled EasyList rules.
     #[must_use]
     pub fn with_default_rules(enabled: bool) -> Self {
-        let default_rules = vec![
-            String::from("||doubleclick.net^"),
-            String::from("||googlesyndication.com^"),
-            String::from("||adservice.google.com^"),
-            String::from("||ads.yahoo.com^"),
-            String::from("||adtrack-intl.ucweb.com^"),
-        ];
-        let default_cosmetic = vec![
-            String::from(".ad-banner"),
-            String::from(".ads-container"),
-            String::from("[id^='google_ads_iframe']"),
-        ];
-        Self::from_rules(&default_rules, default_cosmetic, enabled)
+        let (network_rules, cosmetic) = Self::parse_uc_rule_bundle(BUNDLED_CLEAN_RULES);
+        Self::from_rules(&network_rules, cosmetic, enabled)
     }
 
     /// Enables or disables filtering dynamically.
@@ -76,7 +72,47 @@ impl AdBlockService {
         }
     }
 
-    /// Parses UC's `adblock_app_rule_fmt_easy_list.txt` format separating `<<<<<cssList>>>>>` selectors.
+    /// Exports simple host fragments extracted from `||domain^` rules for fast platform checks.
+    #[must_use]
+    pub fn blocked_host_hints(&self) -> Vec<String> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        self.network_rules
+            .iter()
+            .filter_map(|rule| {
+                rule.strip_prefix("||")
+                    .and_then(|rest| rest.strip_suffix('^'))
+                    .map(str::to_owned)
+            })
+            .collect()
+    }
+
+    /// Builds a clean-room JavaScript snippet injecting AdBlock cosmetic hiding CSS.
+    #[must_use]
+    pub fn build_cosmetic_injection_js(&self) -> String {
+        if !self.enabled || self.cosmetic_selectors.is_empty() {
+            return String::new();
+        }
+        let joined = self.cosmetic_selectors.join(", ");
+        let css = format!("{joined} {{ display: none !important; visibility: hidden !important; }}");
+        inject_stylesheet_js("santak-adblock-cosmetic", &css)
+    }
+
+    /// Builds combined webpage initialization script (AdBlock CSS + WebpageTheme CSS).
+    #[must_use]
+    pub fn build_page_init_script(&self, webpage_theme: WebpageTheme) -> String {
+        let mut out = String::new();
+        out.push_str(&self.build_cosmetic_injection_js());
+        let theme_css = webpage_theme_css(webpage_theme);
+        if !theme_css.is_empty() {
+            out.push('\n');
+            out.push_str(&inject_stylesheet_js("santak-webpage-theme", theme_css));
+        }
+        out
+    }
+
+    /// Parses EasyList / UC `<<<<<cssList>>>>>` rule bundles into network and cosmetic rules.
     #[must_use]
     pub fn parse_uc_rule_bundle(raw: &str) -> (Vec<String>, Vec<String>) {
         let mut css_selectors = Vec::new();
@@ -107,4 +143,21 @@ impl AdBlockService {
         }
         (network_rules, css_selectors)
     }
+}
+
+fn inject_stylesheet_js(style_id: &str, css: &str) -> String {
+    let escaped = serde_json::to_string(css).unwrap_or_else(|_| String::from("\"\""));
+    format!(
+        "(function(){{\
+         var id='{style_id}';\
+         var css={escaped};\
+         function apply(){{\
+           if(!document.documentElement)return;\
+           var el=document.getElementById(id);\
+           if(!el){{el=document.createElement('style');el.id=id;(document.head||document.documentElement).appendChild(el);}}\
+           el.textContent=css;\
+         }}\
+         if(document.readyState==='loading'){{document.addEventListener('DOMContentLoaded',apply,{{once:true}});}}else{{apply();}}\
+         }})();"
+    )
 }
