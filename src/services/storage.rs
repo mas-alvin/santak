@@ -327,6 +327,69 @@ impl StorageService {
         Ok(())
     }
 
+    /// Restores saved non-incognito tabs in original order.
+    pub fn load_tab_session(&self) -> Result<Vec<BrowserTab>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT tab_id, title, url, is_home, desktop_mode, updated_at
+             FROM tab_sessions ORDER BY sort_order ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id_raw: String = row.get(0)?;
+            let parsed_id = uuid::Uuid::parse_str(&id_raw).unwrap_or_else(|_| uuid::Uuid::new_v4());
+            let url: String = row.get(2)?;
+            let updated_at = ts_to_utc(row.get(5)?);
+            Ok(BrowserTab {
+                id: parsed_id,
+                title: row.get(1)?,
+                is_secure_https: url.starts_with("https://"),
+                url,
+                incognito: false,
+                is_home: row.get::<_, i64>(3)? != 0,
+                is_loading: false,
+                load_progress: 0.0,
+                desktop_mode: row.get::<_, i64>(4)? != 0,
+                blocked_ads_on_page: 0,
+                back_stack: Vec::new(),
+                forward_stack: Vec::new(),
+                video_state: None,
+                last_error: None,
+                created_at: updated_at,
+                updated_at,
+            })
+        })?;
+        let mut tabs = Vec::new();
+        for row in rows {
+            tabs.push(row?);
+        }
+        Ok(tabs)
+    }
+
+    /// Lists saved video playback history ordered by most recently watched.
+    pub fn list_video_history(&self, limit: usize) -> Result<Vec<VideoHistoryEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, url, title, resolution, duration_ms, position_ms, subtitle_track, audio_track, visited_at
+             FROM video_history ORDER BY visited_at DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(VideoHistoryEntry {
+                id: row.get(0)?,
+                url: row.get(1)?,
+                title: row.get(2)?,
+                resolution: row.get(3)?,
+                duration_ms: row.get::<_, i64>(4)?.max(0) as u64,
+                position_ms: row.get::<_, i64>(5)?.max(0) as u64,
+                subtitle_track: row.get(6)?,
+                audio_track: row.get(7)?,
+                visited_at: ts_to_utc(row.get(8)?),
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// Queries a video resume position if previously watched.
     pub fn get_video_position(&self, url: &str) -> Result<Option<u64>> {
         let pos: Option<i64> = self

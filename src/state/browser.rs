@@ -1,5 +1,7 @@
 //! Central application state machine with strict Incognito non-persistence guarantees.
 
+use std::path::PathBuf;
+
 use chrono::Utc;
 
 use crate::models::bookmark::BookmarkItem;
@@ -11,7 +13,7 @@ use crate::models::settings::{AppSettings, UserAccountProfile};
 use crate::models::speed_dial::{SpeedDialTile, TopCardItem};
 use crate::models::tab::{BrowserTab, NavigationEntry, TabId, VideoPlaybackState};
 use crate::services::deep_link::resolve_omnibox_input;
-use crate::services::storage::StorageService;
+use crate::services::storage::{StorageService, load_settings, save_settings};
 
 use super::actions::{ActiveView, BrowserAction, PanelKind};
 
@@ -31,6 +33,7 @@ pub struct AppState {
     pub account_session: Option<UserAccountProfile>,
     pub total_blocked_ads: u64,
     storage: Option<StorageService>,
+    config_path: Option<PathBuf>,
 }
 
 impl AppState {
@@ -54,17 +57,51 @@ impl AppState {
             account_session: None,
             total_blocked_ads: 0,
             storage: None,
+            config_path: None,
         }
     }
 
-    /// Creates an [`AppState`] backed by persistent SQLite storage.
+    /// Opens persistent SQLite storage and JSON settings from `data_dir`.
+    pub fn open_persistent(data_dir: &std::path::Path) -> Result<Self> {
+        let config_path = data_dir.join("config.json");
+        let db_path = data_dir.join("santak.db");
+        let settings = load_settings(&config_path)?;
+        let storage = StorageService::open(&db_path)?;
+        let mut state = Self::with_storage(settings, storage)?;
+        state.config_path = Some(config_path);
+        Ok(state)
+    }
+
+    /// Creates an [`AppState`] backed by persistent SQLite storage and optional JSON config path.
     pub fn with_storage(settings: AppSettings, storage: StorageService) -> Result<Self> {
         let bookmarks = storage.list_bookmarks()?;
         let history = storage.list_history(200)?;
+        let video_history = storage.list_video_history(100)?;
         let downloads = storage.list_downloads()?;
+        let restored_tabs = if settings.restore_tabs_on_startup {
+            storage.load_tab_session()?
+        } else {
+            Vec::new()
+        };
+
         let mut state = Self::new_ephemeral(settings);
+        if !restored_tabs.is_empty() {
+            state.active_tab_id = restored_tabs[0].id;
+            state.active_view = if restored_tabs[0].is_home {
+                ActiveView::Home
+            } else {
+                ActiveView::WebViewport
+            };
+            state.omnibox_draft = if restored_tabs[0].is_home {
+                String::new()
+            } else {
+                restored_tabs[0].url.clone()
+            };
+            state.tabs = restored_tabs;
+        }
         state.bookmarks = bookmarks;
         state.history = history;
+        state.video_history = video_history;
         state.downloads = downloads;
         state.storage = Some(storage);
         Ok(state)
@@ -230,12 +267,15 @@ impl AppState {
             }
             BrowserAction::SetThemeMode(mode) => {
                 self.settings.theme_mode = mode;
+                self.persist_settings()?;
             }
             BrowserAction::SetWebpageTheme(theme) => {
                 self.settings.webpage_theme = theme;
+                self.persist_settings()?;
             }
             BrowserAction::SetAdBlockEnabled(enabled) => {
                 self.settings.adblock_enabled = enabled;
+                self.persist_settings()?;
             }
             BrowserAction::RecordBlockedAd { tab_id } => {
                 self.total_blocked_ads = self.total_blocked_ads.saturating_add(1);
@@ -249,6 +289,7 @@ impl AppState {
             }
             BrowserAction::SetUserAgentProfile(profile) => {
                 self.settings.user_agent_profile = profile;
+                self.persist_settings()?;
             }
             BrowserAction::AddBookmark { title, url } => {
                 if let Some(storage) = &self.storage {
@@ -490,6 +531,14 @@ impl AppState {
                     },
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// Persists [`AppSettings`] if a `config_path` is attached.
+    pub fn persist_settings(&self) -> Result<()> {
+        if let Some(path) = &self.config_path {
+            save_settings(path, &self.settings)?;
         }
         Ok(())
     }

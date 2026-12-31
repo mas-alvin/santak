@@ -1,7 +1,16 @@
-//! Async download manager foundation using `tokio` and `reqwest`.
+//! Async streaming download manager using `tokio` and `reqwest`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use chrono::Utc;
 use reqwest::Client;
+use reqwest::header::ETAG;
+use tokio::fs::{self, File};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc;
 use url::Url;
 use uuid::Uuid;
 
@@ -57,6 +66,71 @@ impl DownloadService {
             created_at: now,
             updated_at: now,
         })
+    }
+
+    /// Streams an HTTP download to disk asynchronously, reporting progress via `progress_tx`.
+    pub async fn execute_download(
+        &self,
+        mut task: DownloadTask,
+        cancel_flag: Arc<AtomicBool>,
+        progress_tx: Option<mpsc::UnboundedSender<DownloadTask>>,
+    ) -> Result<DownloadTask> {
+        let dir = PathBuf::from(&task.directory_path);
+        fs::create_dir_all(&dir).await?;
+        let target_path = dir.join(&task.file_name);
+
+        let mut response = self.client.get(&task.url).send().await?.error_for_status()?;
+        task.resource_url = response.url().to_string();
+        task.total_bytes = response.content_length();
+        task.etag = response
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        task.status = DownloadStatus::Downloading;
+        task.updated_at = Utc::now();
+        emit_progress(&progress_tx, &task);
+
+        let mut file = File::create(&target_path).await?;
+        let started_at = Instant::now();
+        let mut last_emit = Instant::now();
+
+        while let Some(chunk) = response.chunk().await? {
+            if cancel_flag.load(Ordering::Relaxed) {
+                task.status = DownloadStatus::Cancelled;
+                task.speed_bps = 0;
+                task.updated_at = Utc::now();
+                emit_progress(&progress_tx, &task);
+                drop(file);
+                let _ = fs::remove_file(&target_path).await;
+                return Ok(task);
+            }
+
+            file.write_all(&chunk).await?;
+            task.downloaded_bytes = task.downloaded_bytes.saturating_add(chunk.len() as u64);
+
+            let elapsed_secs = started_at.elapsed().as_secs_f64().max(0.001);
+            task.speed_bps = (task.downloaded_bytes as f64 / elapsed_secs) as u64;
+            task.updated_at = Utc::now();
+
+            if last_emit.elapsed().as_millis() >= 150 {
+                emit_progress(&progress_tx, &task);
+                last_emit = Instant::now();
+            }
+        }
+
+        file.flush().await?;
+        task.status = DownloadStatus::Completed;
+        task.speed_bps = 0;
+        task.updated_at = Utc::now();
+        emit_progress(&progress_tx, &task);
+        Ok(task)
+    }
+}
+
+fn emit_progress(tx: &Option<mpsc::UnboundedSender<DownloadTask>>, task: &DownloadTask) {
+    if let Some(sender) = tx {
+        let _ = sender.send(task.clone());
     }
 }
 
