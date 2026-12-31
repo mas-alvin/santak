@@ -103,13 +103,13 @@
       tabs: [{ id: "tab-home", title: "Santak Home", url: "ucweb://home", incognito: false, is_active: true }],
       speed_dial: [
         { id: "google", title: "Google", url: "https://www.google.com", badge_text: null, accent_hex: "#2696FF" },
-        { id: "uc_drive", title: "UC Drive", url: "https://idrive.ucweb.com", badge_text: "20GB", accent_hex: "#FF9C38" },
+        { id: "google_drive", title: "Google Drive", url: "https://drive.google.com", badge_text: "CLOUD", accent_hex: "#FF9C38" },
         { id: "uc_share", title: "UC Share", url: "https://uc-share.com", badge_text: "VIDEO", accent_hex: "#47B3A8" },
         { id: "youtube", title: "YouTube", url: "https://m.youtube.com", badge_text: null, accent_hex: "#F44E79" },
         { id: "wikipedia", title: "Wikipedia", url: "https://id.wikipedia.org", badge_text: null, accent_hex: "#82A0C0" },
       ],
       top_cards: [
-        { id: "card_clouddrive", title: "UC CloudDrive & Share Video", url: "https://drive.uc-share.com", tag: "CLOUD" },
+        { id: "card_clouddrive", title: "UC Share Video & Cloud", url: "https://uc-share.com/s/c19d075651be4?la=id", tag: "VIDEO" },
         { id: "card_google_login", title: "Google Account Sign-In", url: "https://accounts.google.com", tag: "ACCOUNT" },
       ],
       bookmarks: [],
@@ -548,25 +548,43 @@
     }
 
     if (kind === "account") {
+      const signedIn = Boolean(snapshot.account_session);
       return `
         <section class="panel-screen">
-          <div class="panel-header"><span class="panel-title">Akun Google & UC Drive</span></div>
+          <div class="panel-header"><span class="panel-title">Akun Google & Cloud Drive</span></div>
           <div class="mock-card" style="text-align:center;padding:18px 14px">
             <img class="brand-logo" src="assets/santak-logo.jpg" alt="Santak" style="width:56px;height:56px;margin-bottom:8px" />
-            <div style="font-size:16px;font-weight:700">Portal Akun Google & UC Drive</div>
+            <div style="font-size:16px;font-weight:700">
+              ${signedIn ? "✓ Akun Google Terhubung" : "Masuk Akun Google & Cloud"}
+            </div>
             <div style="font-size:12px;color:var(--santak-text-muted);margin:4px 0 14px">
-              Login dengan Akun Google melalui sesi WebView persisten untuk mengakses file & video UC Drive.
+              ${
+                signedIn
+                  ? "Sesi Google aktif di Santak. Anda bisa langsung membuka Google Drive, Akun Google, YouTube, atau memutar tautan video UC Share tanpa login ulang."
+                  : "Login dengan Akun Google sekali di Santak untuk memakai Google Drive, Akun Google, dan YouTube dengan sesi WebView persisten."
+              }
             </div>
             <div style="display:flex;flex-direction:column;gap:8px">
-              <button class="google-btn" data-open-url="https://accounts.google.com">G  Masuk dengan Akun Google</button>
-              <button class="cta-btn" data-open-url="https://idrive.ucweb.com">Buka Portal UC Drive (20GB)</button>
+              ${
+                signedIn
+                  ? `<button class="cta-btn" data-open-url="https://drive.google.com">Buka Google Drive (Sudah Login)</button>
+                     <button class="google-btn" data-open-url="https://myaccount.google.com">Kelola Akun Google</button>
+                     <button class="cta-btn accent" data-open-url="https://uc-share.com/s/c19d075651be4?la=id">Putar Video UC Share</button>
+                     <button id="logout-google-btn" class="theme-chip">Keluar / Ganti Akun Google</button>`
+                  : `<button class="google-btn" data-open-url="https://accounts.google.com">G  Masuk dengan Akun Google</button>
+                     <button class="cta-btn" data-open-url="https://drive.google.com">Buka Google Drive</button>
+                     <button class="cta-btn accent" data-open-url="https://uc-share.com">Buka Portal UC Share</button>`
+              }
             </div>
+          </div>
+          <div class="mock-card" style="font-size:11px;color:var(--santak-text-muted);line-height:1.45">
+            Info: UC Drive pribadi pada aplikasi UC resmi memakai OAuth native yang terikat sertifikat APK <code>com.UCMobile.intl</code> (portal web lamanya <code>idrive.ucweb.com</code> tidak aktif). Tautan video <b>uc-share.com</b> tetap bisa dibuka &amp; diputar langsung di Santak.
           </div>
           <div class="speed-dial-grid" style="grid-template-columns:repeat(4,1fr)">
             <button class="dial-tile" data-open-url="https://uc-share.com/s/c19d075651be4?la=id"><span class="dial-icon" style="background:#2696FF">▶</span><span class="dial-title">UC Share</span></button>
-            <button class="dial-tile" data-open-url="https://drive.ucweb.com"><span class="dial-icon" style="background:#FF9C38">☁</span><span class="dial-title">Drive</span></button>
-            <button class="dial-tile" data-open-url="https://m-intldrive.ucweb.com"><span class="dial-icon" style="background:#47B3A8">📁</span><span class="dial-title">File</span></button>
-            <button class="dial-tile" data-open-url="https://accounts.google.com"><span class="dial-icon" style="background:#8968EB">👤</span><span class="dial-title">Google</span></button>
+            <button class="dial-tile" data-open-url="https://drive.google.com"><span class="dial-icon" style="background:#FF9C38">☁</span><span class="dial-title">G Drive</span></button>
+            <button class="dial-tile" data-open-url="https://myaccount.google.com"><span class="dial-icon" style="background:#47B3A8">👤</span><span class="dial-title">Akun</span></button>
+            <button class="dial-tile" data-open-url="https://m.youtube.com"><span class="dial-icon" style="background:#8968EB">▶</span><span class="dial-title">YouTube</span></button>
           </div>
         </section>`;
     }
@@ -623,7 +641,7 @@
           <button class="menu-item" data-panel="adblock"><span class="menu-icon-circle" style="color:var(--santak-adblock)">🛡</span><span class="menu-item-label">AdBlock (${snapshot.total_blocked_ads})</span></button>
           <button class="menu-item" id="menu-night-toggle"><span class="menu-icon-circle">🌙</span><span class="menu-item-label">Night Mode</span></button>
           <button class="menu-item" id="menu-incog-btn"><span class="menu-icon-circle" style="color:var(--santak-incognito)">🕵</span><span class="menu-item-label">Incognito</span></button>
-          <button class="menu-item" data-panel="account"><span class="menu-icon-circle">☁</span><span class="menu-item-label">UC Drive</span></button>
+          <button class="menu-item" data-panel="account"><span class="menu-icon-circle">☁</span><span class="menu-item-label">Akun &amp; Drive</span></button>
           <button class="menu-item" data-panel="settings"><span class="menu-icon-circle">⚙</span><span class="menu-item-label">Settings</span></button>
         </div>
         <div class="menu-theme-strip">
@@ -759,6 +777,12 @@
       const next = order[(order.indexOf(snapshot.settings.webpage_theme) + 1) % order.length];
       callBackend("dispatch_ui_action", { payload: { type: "set_webpage_theme", theme: next } });
     });
+    document.getElementById("logout-google-btn")?.addEventListener("click", () => {
+      if (androidBridge && typeof androidBridge.clearGoogleSession === "function") {
+        androidBridge.clearGoogleSession();
+      }
+      callBackend("dispatch_ui_action", { payload: { type: "set_account_session", profile: null } });
+    });
 
     document.getElementById("nav-back").disabled = !snapshot.bottom_toolbar.can_go_back && !(androidBridge && snapshot.active_screen === "web");
     document.getElementById("nav-forward").disabled = !snapshot.bottom_toolbar.can_go_forward && !(androidBridge && snapshot.active_screen === "web");
@@ -873,6 +897,29 @@
     showSuggestions = false;
     callBackend("dispatch_ui_action", { payload: { type: "go_home" } });
   };
+  window.__santakOnAccountState = (signedIn) => {
+    if (!tauriInvoke) return;
+    const currentlySigned = Boolean(snapshot.account_session);
+    if (currentlySigned === Boolean(signedIn)) return;
+    tauriInvoke("dispatch_ui_action", {
+      payload: {
+        type: "set_account_session",
+        profile: signedIn
+          ? {
+              provider: "Google",
+              display_name: "Akun Google Terhubung",
+              email: null,
+              cloud_drive_connected: true,
+            }
+          : null,
+      },
+    })
+      .then((s) => {
+        snapshot = s;
+        render();
+      })
+      .catch(() => {});
+  };
 
   async function init() {
     if (tauriInvoke) {
@@ -891,6 +938,9 @@
       }
       await callBackend("get_shell_snapshot");
       if (androidBridge) {
+        if (typeof androidBridge.hasGoogleSession === "function" && androidBridge.hasGoogleSession()) {
+          window.__santakOnAccountState(true);
+        }
         const pending = androidBridge.consumePendingDeepLink();
         if (pending) {
           await callBackend("handle_deep_link", { uri: pending });

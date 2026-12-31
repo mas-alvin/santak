@@ -203,5 +203,13 @@ class MainActivity : TauriActivity() {
         fun closeTabContent(tabId: String) {
             runOnUiThread { webHost.closeTab(tabId) }
         }
+
+        @JavascriptInterface
+        fun hasGoogleSession(): Boolean = webHost.hasGoogleSessionCookies()
+
+        @JavascriptInterface
+        fun clearGoogleSession() {
+            runOnUiThread { webHost.clearGoogleSession() }
+        }
     }
 }
